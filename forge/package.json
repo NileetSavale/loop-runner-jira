@@ -1,0 +1,11 @@
+{
+  "name": "loop-runner-jira-forge",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Forge app: Loop Runner as a Jira agent. No code here; Jira talks to the remote in ../remote.",
+  "dependencies": {
+    "@forge/bridge": "^7.5.0",
+    "@forge/react": "^12.6.1",
+    "react": "^18.3.1"
+  }
+}

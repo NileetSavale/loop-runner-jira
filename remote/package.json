@@ -1,0 +1,22 @@
+{
+  "name": "loop-runner-jira-remote",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "The Forge remote Jira calls: turns a work item into a Loop Runner run and reports back.",
+  "scripts": {
+    "build": "rm -rf dist && tsc",
+    "start": "npm run build && node dist/index.js",
+    "test": "npm run build && node --test dist/*.test.js"
+  },
+  "dependencies": {
+    "@a2a-js/sdk": "^1.3.0",
+    "express": "^5.3.0",
+    "jose": "^6.3.1"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  }
+}

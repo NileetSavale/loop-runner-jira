@@ -1,0 +1,80 @@
+app:
+  runtime:
+    name: nodejs24.x
+  id: ari:cloud:ecosystem::app/a3845827-e1e5-44f2-95c2-fde93684b34d
+environment:
+  variables:
+    - REMOTE_BASE_URL
+modules:
+  rovo:agentConnector:
+    - key: loop-runner
+      name: Loop Runner
+      icon: resource:agent-resources;icons/loop-runner.svg
+      description: Fixes a work item in a loop of attempts until its check passes,
+        says why each attempt failed, and opens a pull request.
+      productContexts:
+        - jira
+      protocols:
+        agent2Agent:
+          version: "1.0"
+          jsonRpcTransport:
+            endpoint: a2a-json-rpc
+            streaming: false
+  jira:issuePanel:
+    - key: loop-runner-panel
+      title: Loop Runner
+      icon: resource:agent-resources;icons/loop-runner.svg
+      resource: panel
+      render: native
+      resolver:
+        endpoint: panel-endpoint
+  jira:issueContext:
+    - key: loop-runner-context
+      title: Loop Runner
+      label: Loop Runner
+      icon: resource:agent-resources;icons/loop-runner.svg
+      resource: panel
+      render: native
+      resolver:
+        endpoint: panel-endpoint
+  trigger:
+    - key: issue-updated
+      events:
+        - avi:jira:updated:issue
+      endpoint: trigger-endpoint
+  endpoint:
+    - key: panel-endpoint
+      remote: loop-runner-remote
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: trigger-endpoint
+      remote: loop-runner-remote
+      route:
+        path: /events/issue-updated
+      auth:
+        appSystemToken:
+          enabled: true
+    - key: a2a-json-rpc
+      remote: loop-runner-remote
+      route:
+        path: /a2a/json-rpc
+      auth:
+        appSystemToken:
+          enabled: true
+remotes:
+  - key: loop-runner-remote
+    baseUrl: ${REMOTE_BASE_URL}
+    operations:
+      - compute
+      - fetch
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:app-system-token
+resources:
+  - key: agent-resources
+    path: resources
+  - key: panel
+    path: src/frontend/index.jsx
