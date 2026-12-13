@@ -111,7 +111,8 @@ export function attemptStep(n: number, model: string, passed: boolean, checked?:
 export function stepsMarkdown(steps: Step[]) {
   const mark = (ok?: boolean) => (ok === true ? "✅" : ok === false ? "❌" : "➡️");
   // A link goes on its own line: Jira turns a URL into a card, which looks broken inside brackets
-  return steps.map((s) => `${mark(s.ok)} **${s.title}**${s.detail ? `\n   ${s.detail}` : ""}${s.url ? `\n   ${s.url}` : ""}`).join("\n");
+  // No bold: Jira's session list previews the first line as raw text, so ** would show
+  return steps.map((s) => `${mark(s.ok)} ${s.title}${s.detail ? `\n   ${s.detail}` : ""}${s.url ? `\n   ${s.url}` : ""}`).join("\n");
 }
 
 export class Runs {
