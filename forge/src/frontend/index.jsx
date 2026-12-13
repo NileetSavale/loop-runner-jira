@@ -29,6 +29,7 @@ function Panel() {
   const issueKey = useProductContext()?.extension?.issue?.key;
   const [run, setRun] = useState(undefined);
   const [demo, setDemo] = useState(null);   // the demo bugs, offered when the work item names no repo
+  const [uses, setUses] = useState(null);   // the repo, check and pipeline a run here would use
   const [bug, setBug] = useState(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -39,6 +40,7 @@ function Panel() {
     const answer = await call("/panel/status", issueKey);
     setRun(answer.run ?? null);
     setDemo(answer.demo ?? null);
+    setUses(answer.uses ?? null);
   }, [issueKey]);
 
   useEffect(() => { refresh(); }, [refresh]);
@@ -69,7 +71,8 @@ function Panel() {
   return (
     <Stack space="space.150">
       {refused && <SectionMessage appearance="warning"><Text>{refused}</Text></SectionMessage>}
-      {!run && !demo && <Text>Loop Runner fixes this work item in a loop of attempts until its check passes, and says why each attempt failed. Name the check with a line like "Check: npm test" in the description.</Text>}
+      {!run && !demo && <Text>Loop Runner fixes this work item in a loop of attempts until its check passes, and says why each attempt failed.</Text>}
+      {!run && uses && <Text>{`It will work on ${uses.repoUrl}, done when \`${uses.verifyCommand}\` passes, with the ${uses.pipeline} pipeline${uses.fromProject ? " (this project's defaults, in Project settings > Loop Runner)" : ""}.`}</Text>}
       {!run && demo && (
         <Stack space="space.100">
           <Text>This work item doesn't name a repo yet (a line like "Repo: https://github.com/owner/name"). To see Loop Runner work, try it on one of the real bugs in our demo shop repo:</Text>

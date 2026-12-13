@@ -7,7 +7,7 @@ import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { comment, getIssue } from "./jira.js";
 import { listPipelines } from "./loop-runner.js";
-import { Runs, type WorkItem } from "./runs.js";
+import { Runs, target, type WorkItem } from "./runs.js";
 import { Settings, withDefaults } from "./settings.js";
 import { FileTaskStore } from "./store.js";
 
@@ -48,9 +48,13 @@ app.post("/panel/status", fit, express.json(), async (req: Request, res: Respons
   const issueKey = String(req.body?.issueKey ?? "");
   const run = runs.get(invocation, issueKey) ?? null;
   // With nothing run yet, say whether the work item names a repo, so the panel can offer the demo instead
-  const demo = run ? undefined : (await getIssue(invocation, issueKey).then((i) => i && !namesRepo(resolve(invocation, i).description)))
-    ? DEMO_BUGS.map(({ key, title }) => ({ key, title })) : undefined;
-  res.json({ run, demo });
+  const item = run ? undefined : await getIssue(invocation, issueKey);
+  const resolved = item && resolve(invocation, item);
+  const demo = resolved && !namesRepo(resolved.description) ? DEMO_BUGS.map(({ key, title }) => ({ key, title })) : undefined;
+  // What a run here would use, for the panel to say before it starts
+  const uses = resolved && !demo ? { ...target(resolved.description), pipeline: resolved.pipeline ?? "reviewed-cascade",
+    fromProject: !namesRepo(item.description) } : undefined;
+  res.json({ run, demo, uses });
 });
 app.post("/panel/demo", fit, express.json(), async (req: Request, res: Response) => {
   const invocation = invocationOf(req);

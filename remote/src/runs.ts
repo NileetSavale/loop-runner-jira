@@ -200,6 +200,14 @@ export class Runs {
 
   async stopKey(key: string) {
     const run = this.runs.get(key)?.run;
+    // A run waiting for approval ends here and now, with no pull request: Loop Runner may already count its fix passed,
+    // or may have lost the run in a restart and never answer
+    if (run?.status === "running" && run.awaiting) {
+      run.awaiting = undefined;
+      run.status = "stopped";
+      run.steps.push({ kind: "outcome", title: "Stopped", detail: "Stopped while waiting for approval; no pull request." });
+      this.changed(run);
+    }
     if (run?.sessionId && run.status === "running") await stopSession(run.sessionId).catch(() => {});
   }
 
@@ -269,6 +277,7 @@ export class Runs {
     };
     for (;;) {
       await new Promise((r) => setTimeout(r, POLL_MS));
+      if (run.status !== "running") return;  // stopped here (while waiting for approval)
       try {
         await report();
         if (run.awaiting) continue;  // waiting for a person: the session may read passed already, it isn't over
