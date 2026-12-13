@@ -20,9 +20,12 @@ export const config = {
 // sources: where both came from
 export type WorkItem = { key: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
 export type RunStatus = "running" | "passed" | "failed" | "stopped";
+// One thing a person would want to see on the run's timeline. ok: true went well, false went badly, undefined neutral.
+export type Step = { kind: "read" | "attempt" | "review" | "handover" | "pr" | "outcome"; title: string; detail?: string; ok?: boolean; url?: string };
 export type Run = {
   issueKey: string; repoUrl: string; verifyCommand: string; status: RunStatus; sessionId?: string;
   lines: string[];  // what was posted on the work item, oldest first
+  steps: Step[];  // the same run as a timeline, for the panel and Jira's agent view
   sources: string[];  // the context it read, for the panel
   latest: string; prUrl?: string; startedAt: string;
 };
@@ -70,6 +73,42 @@ export function describe(e: LoopEvent): string[] | null {
   return null;
 }
 
+// "claude-haiku-5-5" -> "Haiku 5.5"; anything else as it is
+export function modelName(model: string) {
+  const m = model.match(/^claude-(haiku|sonnet|opus|fable)-(\d+)-(\d+)/);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}.${m[3]}` : model;
+}
+
+// The timeline step for an event, or null. model: who is fixing at the time (for handovers it's the new model).
+export function stepFor(e: LoopEvent): Step | null {
+  if (e.kind === "cascade" && e.step === "reviewed")
+    return { kind: "review", ok: !!e.accept, title: e.accept ? "Reviewer accepted the fix" : "Reviewer turned the fix down",
+             detail: short(String(e.why ?? ""), 600) };
+  if (e.kind === "cascade" && e.reason)
+    return { kind: "handover", title: `Handed to ${modelName(String(e.model))}`, detail: `Because ${e.reason}.` };
+  if (e.kind === "failed") return { kind: "outcome", ok: false, title: "Stopped", detail: short(String(e.reason ?? ""), 600) };
+  if (e.kind === "pull_request")
+    return e.url ? { kind: "pr", ok: true, title: "Opened a pull request", url: String(e.url) }
+                 : { kind: "pr", ok: false, title: "No pull request", detail: String(e.note ?? "unknown reason") };
+  return null;
+}
+
+// An attempt that has finished, as a step: what failed comes from the check's attempt_checked event when there is one
+export function attemptStep(n: number, model: string, passed: boolean, checked?: LoopEvent, verifyOutput = ""): Step {
+  const failing = (checked?.failing as string[] | undefined) ?? [];
+  const broken = (checked?.broken as string[] | undefined) ?? [];
+  const detail = passed ? undefined
+    : [failing.length ? `Still failing: ${short(failing.join(", "))}` : "", broken.length ? `Broke: ${short(broken.join(", "))}` : ""]
+        .filter(Boolean).join(". ") || short(verifyOutput.trim().split("\n").slice(-3).join(" "), 300) || undefined;
+  return { kind: "attempt", ok: passed, title: `Attempt ${n}${model ? ` (${modelName(model)})` : ""} ${passed ? "passed the check" : "didn't pass"}`, detail };
+}
+
+// The timeline as Jira's agent view shows it (markdown)
+export function stepsMarkdown(steps: Step[]) {
+  const mark = (ok?: boolean) => (ok === true ? "✅" : ok === false ? "❌" : "➡️");
+  return steps.map((s) => `${mark(s.ok)} **${s.title}**${s.url ? ` ([link](${s.url}))` : ""}${s.detail ? `\n   ${s.detail}` : ""}`).join("\n");
+}
+
 export class Runs {
   private runs = new Map<string, Run>();            // installation id + issue key -> its latest run
   private starts = new Map<string, number[]>();     // installation id -> start times in the last day
@@ -91,7 +130,7 @@ export class Runs {
     this.starts.set(invocation.installationId, [...recent, Date.now()]);
 
     const run: Run = {
-      issueKey: item.key, repoUrl, verifyCommand, status: "running", lines: [], sources: item.sources ?? [], startedAt: new Date().toISOString(),
+      issueKey: item.key, repoUrl, verifyCommand, status: "running", lines: [], steps: [], sources: item.sources ?? [], startedAt: new Date().toISOString(),
       latest: `Working on ${item.key} in ${repoUrl}. Done means \`${verifyCommand}\` passes.`,
     };
     this.runs.set(this.id(invocation, item.key), run);
@@ -112,7 +151,12 @@ export class Runs {
       listener(run);
       await comment(invocation, item.key, kept);
     };
-    const end = async (status: RunStatus, lines: string[]) => { run.status = status; await say(lines); };
+    const step = (st: Step) => { run.steps.push(st); listener(run); };
+    const end = async (status: RunStatus, lines: string[], outcome?: Step) => {
+      run.status = status;
+      if (outcome) run.steps.push(outcome);
+      await say(lines);
+    };
 
     try {
       ({ id: run.sessionId } = await startSession({
@@ -121,8 +165,11 @@ export class Runs {
         model: config.model, maxIterations: config.maxIterations, maxCostUsd: config.maxCostUsd,
       }));
     } catch (e) {
-      return end("failed", [`Couldn't start: ${(e as Error).message}`]);
+      const why = `Couldn't start: ${(e as Error).message}`;
+      return end("failed", [why], { kind: "outcome", ok: false, title: "Couldn't start", detail: (e as Error).message });
     }
+    step({ kind: "read", title: "Read the work item",
+           detail: item.sources?.length ? `Also read: ${item.sources.join(", ")}` : "No comments or linked work items" });
     await say([
       `Loop Runner started on ${run.repoUrl}.`,
       item.sources?.length ? `Read: ${item.sources.join(", ")}.` : "No comments or linked work items to read.",
@@ -130,11 +177,26 @@ export class Runs {
     ]);
 
     let seen = 0;
+    let model = "";
+    let attempts = 0;  // finished iterations already on the timeline
+    const checked = new Map<number, LoopEvent>();  // iteration -> its attempt_checked event
     const report = async () => {
       const fresh = (await getEvents(run.sessionId!)).filter((e) => e.id > seen);
+      // Attempts first: an attempt finishes before it's reviewed or handed over
+      const iterations = (await getSession(run.sessionId!)).iterations.filter((i) => i.status !== "running");
+      for (const e of fresh) if (e.kind === "attempt_checked") checked.set(Number(e.iteration), e);
+      for (const e of fresh) {
+        if (e.kind === "cascade" && e.model && ["cheap", "fix"].includes(String(e.step)) && !e.reason) model ||= String(e.model);
+      }
+      for (const it of iterations.slice(attempts)) {
+        step(attemptStep(++attempts, model, it.status === "passed", checked.get(it.iteration_number), it.verify_output));
+      }
       for (const e of fresh) {
         seen = e.id;
         if (e.kind === "pull_request" && e.url) run.prUrl = String(e.url);
+        if (e.kind === "cascade" && e.reason && e.model) model = String(e.model);  // later attempts are the new model's
+        const st = stepFor(e);
+        if (st) step(st);
         const lines = describe(e);
         if (lines) await say(lines);
       }
@@ -160,14 +222,15 @@ export class Runs {
         const cost = `$${usd < 0.1 ? usd.toFixed(3) : usd.toFixed(2)}`;
         const tries = `${attempts} attempt${attempts === 1 ? "" : "s"}`;
         if (session.status === "passed")
-          return end("passed", [`Fixed in ${tries} (${cost}).`]);  // the pull request has its own comment already
-        if (session.status === "stopped") return end("stopped", ["Stopped."]);
+          return end("passed", [`Fixed in ${tries} (${cost}).`],  // the pull request has its own comment already
+                     { kind: "outcome", ok: true, title: `Fixed in ${tries}`, detail: `Cost ${cost}` });
+        if (session.status === "stopped") return end("stopped", ["Stopped."], { kind: "outcome", title: "Stopped" });
         const last = session.iterations.at(-1);
         if (!attempts) return end("failed", ["No attempts were made (the reason is above)."]);
         return end("failed", [
           `Gave up after ${tries} (${cost}). Last: ${run.latest}`,
           last ? `Check output (end): ${short(last.verify_output.slice(-800), 800)}` : "",
-        ]);
+        ], { kind: "outcome", ok: false, title: `Gave up after ${tries}`, detail: `Cost ${cost}` });
       } catch (e) {
         console.warn(`Following ${run.sessionId}:`, (e as Error).message);  // Loop Runner restarting: try again next poll
       }

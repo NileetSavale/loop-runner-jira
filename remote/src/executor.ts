@@ -4,7 +4,7 @@ import { type Message, Role, type Task, TaskState } from "@a2a-js/sdk";
 import { AgentEvent, type AgentExecutor, type TaskStore } from "@a2a-js/sdk/server";
 import type { ForgeUser, Invocation } from "./fit.js";
 import { getIssue } from "./jira.js";
-import type { Runs, WorkItem } from "./runs.js";
+import { type Runs, stepsMarkdown, type WorkItem } from "./runs.js";
 
 function record(v: unknown): Record<string, unknown> {
   return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
@@ -70,7 +70,8 @@ export class LoopRunnerExecutor implements AgentExecutor {
       return;
     }
     const started = this.runs.start(invocation, item, (run) => {
-      this.store.save(task(STATES[run.status], run.latest), context).catch((e) => console.warn(e));
+      // Jira's agent view shows the status message: the whole timeline so far, not just the latest line
+      this.store.save(task(STATES[run.status], stepsMarkdown(run.steps) || run.latest), context).catch((e) => console.warn(e));
     });
     if ("refused" in started) {
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_REJECTED, started.refused)));

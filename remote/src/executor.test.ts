@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "@a2a-js/sdk";
 import { workItemFrom } from "./executor.js";
-import { describe, specFor, target } from "./runs.js";
+import { attemptStep, describe, modelName, specFor, stepFor, stepsMarkdown, target } from "./runs.js";
 import { contextFrom, lastRun, plain } from "./jira.js";
 
 const msg = (parts: unknown[]) => ({ parts } as unknown as Message);
@@ -80,4 +80,19 @@ test("smart links become plain URLs, and linked items' Repo/Check lines are drop
   const { context } = contextFrom(issue, linked, []);
   assert.match(context, /Broken shipping/);
   assert.doesNotMatch(context, /Check: npm test|Repo:/);
+});
+
+test("the timeline: attempts, verdicts, handovers and pull requests as steps", () => {
+  assert.equal(modelName("claude-haiku-5-5"), "Haiku 5.5");
+  assert.equal(modelName("gpt-5"), "gpt-5");
+  assert.deepEqual(attemptStep(1, "claude-haiku-5-5", false, { id: 1, kind: "attempt_checked", failing: ["coupon takes 10%"], broken: [] }),
+    { kind: "attempt", ok: false, title: "Attempt 1 (Haiku 5.5) didn't pass", detail: "Still failing: coupon takes 10%" });
+  assert.equal(attemptStep(2, "claude-sonnet-4-6", true).title, "Attempt 2 (Sonnet 4.6) passed the check");
+  assert.deepEqual(stepFor({ id: 2, kind: "cascade", step: "reviewed", accept: false, why: "shipping still uses >" }),
+    { kind: "review", ok: false, title: "Reviewer turned the fix down", detail: "shipping still uses >" });
+  assert.equal(stepFor({ id: 3, kind: "cascade", step: "fix", model: "claude-sonnet-4-6", reason: "the reviewer rejected its fix: x" })?.title,
+    "Handed to Sonnet 4.6");
+  assert.equal(stepFor({ id: 4, kind: "usage" }), null);
+  assert.equal(stepsMarkdown([{ kind: "pr", ok: true, title: "Opened a pull request", url: "https://g/p/1" }]),
+    "✅ **Opened a pull request** ([link](https://g/p/1))");
 });
