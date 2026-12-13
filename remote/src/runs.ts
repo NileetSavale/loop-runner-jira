@@ -186,10 +186,11 @@ export class Runs {
 
   // A person's answer to the approval the run waits on; the run carries on (or stops) when Loop Runner reads it
   async answer(key: string, accept: boolean, note: string): Promise<string | null> {
-    const run = this.runs.get(key)?.run;
-    if (!run?.awaiting || !run.sessionId) return "Nothing is waiting for approval.";
+    const entry = this.runs.get(key);
+    const run = entry?.run;
+    if (!entry || !run?.awaiting || !run.sessionId) return "Nothing is waiting for approval.";
     try {
-      await answerApproval(run.sessionId, run.awaiting.step, accept, note);
+      await answerApproval(entry.invocation.installationId, run.sessionId, run.awaiting.step, accept, note);
     } catch (e) {
       return (e as Error).message;
     }
@@ -208,7 +209,8 @@ export class Runs {
       run.steps.push({ kind: "outcome", title: "Stopped", detail: "Stopped while waiting for approval; no pull request." });
       this.changed(run);
     }
-    if (run?.sessionId && run.status === "running") await stopSession(run.sessionId).catch(() => {});
+    const site = this.runs.get(key)?.invocation.installationId ?? "";
+    if (run?.sessionId && run.status === "running") await stopSession(site, run.sessionId).catch(() => {});
   }
 
   private async follow(invocation: Invocation, item: WorkItem, run: Run, resumed = false) {
@@ -228,7 +230,7 @@ export class Runs {
     };
 
     if (!resumed) try {
-      ({ id: run.sessionId } = await startSession({
+      ({ id: run.sessionId } = await startSession(invocation.installationId, {
         name: `${item.key}: ${item.summary}`.slice(0, 120), repoUrl: run.repoUrl, branch: config.branch,
         verifyCommand: run.verifyCommand, title: item.summary, spec: specFor(item),
         model: config.model, maxIterations: config.maxIterations, maxCostUsd: config.maxCostUsd, pipeline: item.pipeline,
@@ -251,9 +253,9 @@ export class Runs {
     const progress = (run.progress ??= { seen: 0, attempts: 0, model: "" });
     const checked = new Map<number, LoopEvent>();  // iteration -> its attempt_checked event
     const report = async () => {
-      const fresh = (await getEvents(run.sessionId!)).filter((e) => e.id > progress.seen);
+      const fresh = (await getEvents(invocation.installationId, run.sessionId!)).filter((e) => e.id > progress.seen);
       // Attempts first: an attempt finishes before it's reviewed or handed over
-      const iterations = (await getSession(run.sessionId!)).iterations.filter((i) => i.status !== "running");
+      const iterations = (await getSession(invocation.installationId, run.sessionId!)).iterations.filter((i) => i.status !== "running");
       for (const e of fresh) if (e.kind === "attempt_checked") checked.set(Number(e.iteration), e);
       for (const e of fresh) {
         if (e.kind === "cascade" && e.model && ["cheap", "fix"].includes(String(e.step)) && !e.reason) progress.model ||= String(e.model);
@@ -266,7 +268,7 @@ export class Runs {
         if (e.kind === "pull_request" && e.url) run.prUrl = String(e.url);
         if (e.kind === "cascade" && e.reason && e.model) progress.model = String(e.model);  // later attempts are the new model's
         if (e.kind === "cascade" && e.step_kind === "approve" && e.waiting)
-          run.awaiting = { step: String(e.step), diff: short(await getDiff(run.sessionId!), 6000) };
+          run.awaiting = { step: String(e.step), diff: short(await getDiff(invocation.installationId, run.sessionId!), 6000) };
         if (e.kind === "cascade" && e.step === "approved") run.awaiting = undefined;
         const st = stepFor(e);
         if (st) step(st);
@@ -281,7 +283,7 @@ export class Runs {
       try {
         await report();
         if (run.awaiting) continue;  // waiting for a person: the session may read passed already, it isn't over
-        const session = await getSession(run.sessionId!);
+        const session = await getSession(invocation.installationId, run.sessionId!);
         if (session.status === "running") continue;
         // A passed session still has its review and pull request to come: read until nothing new arrives
         for (let quiet = 0; quiet < 2; ) {
@@ -291,7 +293,7 @@ export class Runs {
         }
         if (run.awaiting) continue;
         // A reviewer who turns the fix down sends the session back to work with the next model
-        const settled = await getSession(run.sessionId!);
+        const settled = await getSession(invocation.installationId, run.sessionId!);
         if (settled.status === "running") continue;
         Object.assign(session, settled);
         const attempts = session.iterations.length;

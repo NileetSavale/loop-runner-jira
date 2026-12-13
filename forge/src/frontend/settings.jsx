@@ -3,7 +3,7 @@ import React, { useEffect, useState } from "react";
 import ForgeReconciler, { Button, Heading, HelperMessage, Inline, Label, SectionMessage, Select, Stack, Text, Textfield, useProductContext } from "@forge/react";
 import { invokeRemote } from "@forge/bridge";
 
-const call = async (body) => (await invokeRemote({ path: "/project/settings", method: "POST", body })).body ?? {};
+const call = async (body, path = "/project/settings") => (await invokeRemote({ path, method: "POST", body })).body ?? {};
 
 function Settings() {
   const projectKey = useProductContext()?.extension?.project?.key;
@@ -11,6 +11,8 @@ function Settings() {
   const [check, setCheck] = useState("");
   const [pipeline, setPipeline] = useState("");
   const [pipelines, setPipelines] = useState([]);
+  const [link, setLink] = useState({ linked: false, user_label: "" });
+  const [code, setCode] = useState("");
   const [saved, setSaved] = useState(undefined);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -23,6 +25,7 @@ function Settings() {
       setCheck(answer.saved?.check ?? "");
       setPipeline(answer.saved?.pipeline ?? "");
       setPipelines(answer.pipelines ?? []);
+      setLink(answer.link ?? { linked: false, user_label: "" });
     });
   }, [projectKey]);
 
@@ -34,6 +37,18 @@ function Settings() {
       setSaved(answer.saved);
       if (clear) { setRepoUrl(""); setCheck(""); setPipeline(""); }
       setMessage({ appearance: "success", text: answer.saved ? "Saved. Work items in this project now use this repo and check." : "Cleared." });
+    }
+    setBusy(false);
+  };
+
+  const connect = async () => {
+    setBusy(true);
+    const answer = await call({ code }, "/project/link");
+    if (answer.error) setMessage({ appearance: "error", text: answer.error });
+    else {
+      setLink(answer);
+      setCode("");
+      setMessage({ appearance: "success", text: `Connected to ${answer.user_label || "your Loop Runner account"}. Reopen this page to see its pipelines.` });
     }
     setBusy(false);
   };
@@ -68,6 +83,16 @@ function Settings() {
         <Button appearance="primary" isDisabled={busy} onClick={() => save()}>Save</Button>
         {saved && <Button isDisabled={busy} onClick={() => save(true)}>Clear</Button>}
       </Inline>
+      <Stack space="space.100">
+        <Heading size="small">Your Loop Runner account</Heading>
+        {link.linked
+          ? <Text>{`This Jira site is connected to ${link.user_label || "a Loop Runner account"}: runs use that account's API key and pipelines. To change it, connect again with a new code.`}</Text>
+          : <Text>Optional: connect this Jira site to your Loop Runner account to use your own pipelines and API key. Make a code on the Loop Runner website (Connect Jira) and paste it here.</Text>}
+        <Inline space="space.100">
+          <Textfield value={code} placeholder="ABCD-2345" onChange={(e) => setCode(e.target.value)} />
+          <Button isDisabled={busy || code.replace(/[^A-Za-z0-9]/g, "").length < 8} onClick={connect}>{link.linked ? "Connect again" : "Connect"}</Button>
+        </Inline>
+      </Stack>
       {!saved && <Text>To try it, use the demo shop: https://github.com/NileetSavale/looprunner-demo-shop with the check npm test.</Text>}
     </Stack>
   );

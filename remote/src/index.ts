@@ -6,7 +6,7 @@ import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { comment, getIssue } from "./jira.js";
-import { listPipelines } from "./loop-runner.js";
+import { claimLink, linkOf, listPipelines } from "./loop-runner.js";
 import { Runs, target, type WorkItem } from "./runs.js";
 import { Settings, withDefaults } from "./settings.js";
 import { FileTaskStore } from "./store.js";
@@ -86,14 +86,28 @@ app.post("/project/settings", fit, express.json(), async (req: Request, res: Res
   const projectKey = String(req.body?.projectKey ?? "");
   if (!projectKey) return res.status(400).json({ error: "No project" });
   // The pipelines Loop Runner has (custom ones show up here too); broken ones are left out
-  const pipelines = (await listPipelines().catch(() => [])).filter((p) => !p.error).map(({ name, description }) => ({ name, description }));
+  const pipelines = (await listPipelines(invocation.installationId).catch(() => [])).filter((p) => !p.error).map(({ name, description }) => ({ name, description }));
+  // Whether this site is linked to a Loop Runner account (Connect Jira on the website), and to whom
+  const link = await linkOf(invocation.installationId).catch(() => ({ linked: false, user_label: "" }));
   if (req.body?.save) {
     const pipeline = String(req.body.pipeline ?? "");
     if (pipeline && !pipelines.some((p) => p.name === pipeline)) return res.json({ error: `No pipeline called ${pipeline}` });
     const by = String(invocation.claims.principal ?? invocation.claims.sub ?? "someone");
-    return res.json({ ...settings.set(invocation.installationId, projectKey, String(req.body.repoUrl ?? ""), String(req.body.check ?? ""), by, pipeline), pipelines });
+    return res.json({ ...settings.set(invocation.installationId, projectKey, String(req.body.repoUrl ?? ""), String(req.body.check ?? ""), by, pipeline), pipelines, link });
   }
-  res.json({ saved: settings.get(invocation.installationId, projectKey) ?? null, pipelines });
+  res.json({ saved: settings.get(invocation.installationId, projectKey) ?? null, pipelines, link });
+});
+
+// Settings page: link this Jira site to a Loop Runner account with the code its owner made on the website
+app.post("/project/link", fit, express.json(), async (req: Request, res: Response) => {
+  const invocation = invocationOf(req);
+  const context = (invocation.claims.context ?? {}) as Record<string, unknown>;
+  const siteUrl = String(context.siteUrl ?? context.baseUrl ?? invocation.apiBaseUrl);
+  try {
+    res.json(await claimLink(invocation.installationId, String(req.body?.code ?? ""), siteUrl));
+  } catch (e) {
+    res.json({ error: (e as Error).message });
+  }
 });
 
 // Forge trigger on avi:jira:updated:issue: adding the loop-runner label starts a run
