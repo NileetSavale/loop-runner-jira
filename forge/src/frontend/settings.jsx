@@ -40,7 +40,7 @@ function Settings() {
 
   if (saved === undefined) return <Text>Loading…</Text>;
   // Loop Runner's pipelines, friendliest names for the ones it ships with; custom ones by their own name
-  const LABELS = { "reviewed-cascade": "Reviewed cascade (default)", quick: "Quick", careful: "Careful" };
+  const LABELS = { "reviewed-cascade": "Reviewed cascade (default)", quick: "Quick", careful: "Careful", "with-approval": "With approval" };
   const options = [{ label: LABELS["reviewed-cascade"], value: "" },
     ...pipelines.filter((p) => p.name !== "reviewed-cascade").map((p) => ({ label: LABELS[p.name] ?? p.name, value: p.name }))];
   const described = (pipelines.find((p) => p.name === (pipeline || "reviewed-cascade"))?.description ?? "").trim();

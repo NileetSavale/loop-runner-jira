@@ -38,3 +38,12 @@ export const stopSession = (id: string) => call(`/sessions/${id}/stop`, { method
 
 export type Pipeline = { name: string; description?: string; error?: string };
 export const listPipelines = () => call<Pipeline[]>("/pipelines");
+
+// The fix so far, as a diff against where the session started
+export const getDiff = async (id: string) => {
+  const res = await fetch(`${BASE}/sessions/${id}/diff`);
+  return res.ok ? res.text() : "";
+};
+// A person's answer to the approve step the session waits on
+export const answerApproval = (id: string, step: string, accept: boolean, note: string) =>
+  call(`/sessions/${id}/approval`, { method: "POST", body: JSON.stringify({ step, accept, note: note.slice(0, 2000) }) });

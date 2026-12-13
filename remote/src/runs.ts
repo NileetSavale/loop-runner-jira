@@ -4,7 +4,7 @@
 import type { Invocation } from "./fit.js";
 import { readJson, STATE_DIR, writeJson } from "./store.js";
 import { comment } from "./jira.js";
-import { getEvents, getSession, type LoopEvent, startSession, stopSession } from "./loop-runner.js";
+import { answerApproval, getDiff, getEvents, getSession, type LoopEvent, startSession, stopSession } from "./loop-runner.js";
 
 const POLL_MS = 10_000;
 export const config = {
@@ -22,7 +22,7 @@ export const config = {
 export type WorkItem = { key: string; projectKey?: string; pipeline?: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
 export type RunStatus = "running" | "passed" | "failed" | "stopped";
 // One thing a person would want to see on the run's timeline. ok: true went well, false went badly, undefined neutral.
-export type Step = { kind: "read" | "attempt" | "review" | "handover" | "pr" | "outcome"; title: string; detail?: string; ok?: boolean; url?: string };
+export type Step = { kind: "read" | "attempt" | "review" | "handover" | "approval" | "pr" | "outcome"; title: string; detail?: string; ok?: boolean; url?: string };
 export type Run = {
   issueKey: string; repoUrl: string; verifyCommand: string; status: RunStatus; sessionId?: string;
   lines: string[];  // what was posted on the work item, oldest first
@@ -31,6 +31,8 @@ export type Run = {
   latest: string; prUrl?: string; startedAt: string;
   // How far it has followed Loop Runner, so a restarted server picks up without repeating comments
   progress?: { seen: number; attempts: number; model: string };
+  // Set while Loop Runner waits for a person to approve the fix: the step it waits on and the fix to look at
+  awaiting?: { step: string; diff: string };
 };
 export type RunListener = (key: string, run: Run) => void;
 type Saved = { runs: [string, { run: Run; invocation: Invocation; item: WorkItem }][]; starts: [string, number[]][] };
@@ -58,6 +60,10 @@ const short = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n)}…` : s)
 
 // What a person reads on the work item for each event; null for events that aren't worth a comment
 export function describe(e: LoopEvent): string[] | null {
+  if (e.kind === "cascade" && e.step_kind === "approve" && e.waiting)
+    return ["The fix passed and is waiting for approval. Approve or turn it down in the Loop Runner panel or the agent chat."];
+  if (e.kind === "cascade" && e.step === "approved")
+    return e.accept ? ["Approved."] : ["Turned down:", short(String(e.why ?? "no reason given"), 600)];
   if (e.kind === "attempt_checked") {
     const failing = (e.failing as string[] | undefined) ?? [];
     const broken = (e.broken as string[] | undefined) ?? [];
@@ -85,6 +91,12 @@ export function modelName(model: string) {
 
 // The timeline step for an event, or null. model: who is fixing at the time (for handovers it's the new model).
 export function stepFor(e: LoopEvent): Step | null {
+  if (e.kind === "cascade" && e.step_kind === "approve" && e.waiting)
+    return { kind: "approval", title: "Waiting for your approval",
+             detail: `The fix passed. Changed: ${((e.files as string[] | undefined) ?? []).join(", ") || "see the diff"}. Approve it to open the pull request, or turn it down and say why.` };
+  if (e.kind === "cascade" && e.step === "approved")
+    return { kind: "approval", ok: !!e.accept, title: e.accept ? "Approved" : "Turned down by a person",
+             detail: e.why ? String(e.why) : undefined };
   if (e.kind === "cascade" && e.step === "reviewed")
     return { kind: "review", ok: !!e.accept, title: e.accept ? "Reviewer accepted the fix" : "Reviewer turned the fix down",
              detail: short(String(e.why ?? ""), 600) };
@@ -172,6 +184,20 @@ export class Runs {
 
   async stop(invocation: Invocation, issueKey: string) { await this.stopKey(this.key(invocation, issueKey)); }
 
+  // A person's answer to the approval the run waits on; the run carries on (or stops) when Loop Runner reads it
+  async answer(key: string, accept: boolean, note: string): Promise<string | null> {
+    const run = this.runs.get(key)?.run;
+    if (!run?.awaiting || !run.sessionId) return "Nothing is waiting for approval.";
+    try {
+      await answerApproval(run.sessionId, run.awaiting.step, accept, note);
+    } catch (e) {
+      return (e as Error).message;
+    }
+    run.awaiting = undefined;
+    this.changed(run);
+    return null;
+  }
+
   async stopKey(key: string) {
     const run = this.runs.get(key)?.run;
     if (run?.sessionId && run.status === "running") await stopSession(run.sessionId).catch(() => {});
@@ -231,6 +257,9 @@ export class Runs {
         progress.seen = e.id;
         if (e.kind === "pull_request" && e.url) run.prUrl = String(e.url);
         if (e.kind === "cascade" && e.reason && e.model) progress.model = String(e.model);  // later attempts are the new model's
+        if (e.kind === "cascade" && e.step_kind === "approve" && e.waiting)
+          run.awaiting = { step: String(e.step), diff: short(await getDiff(run.sessionId!), 6000) };
+        if (e.kind === "cascade" && e.step === "approved") run.awaiting = undefined;
         const st = stepFor(e);
         if (st) step(st);
         const lines = describe(e);
@@ -242,13 +271,16 @@ export class Runs {
       await new Promise((r) => setTimeout(r, POLL_MS));
       try {
         await report();
+        if (run.awaiting) continue;  // waiting for a person: the session may read passed already, it isn't over
         const session = await getSession(run.sessionId!);
         if (session.status === "running") continue;
         // A passed session still has its review and pull request to come: read until nothing new arrives
         for (let quiet = 0; quiet < 2; ) {
           await new Promise((r) => setTimeout(r, POLL_MS / 2));
           quiet = (await report()) ? 0 : quiet + 1;
+          if (run.awaiting) break;
         }
+        if (run.awaiting) continue;
         // A reviewer who turns the fix down sends the session back to work with the next model
         const settled = await getSession(run.sessionId!);
         if (settled.status === "running") continue;

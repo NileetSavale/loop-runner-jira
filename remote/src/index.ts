@@ -65,6 +65,12 @@ app.post("/panel/start", fit, express.json(), async (req: Request, res: Response
   if (!item) return res.json({ refused: "Couldn't read this work item." });
   res.json(runs.start(invocation, resolve(invocation, item)));
 });
+app.post("/panel/approve", fit, express.json(), async (req: Request, res: Response) => {
+  const invocation = invocationOf(req);
+  const key = runs.key(invocation, String(req.body?.issueKey ?? ""));
+  const error = await runs.answer(key, req.body?.accept === true, String(req.body?.note ?? ""));
+  res.json(error ? { refused: error } : { ok: true });
+});
 app.post("/panel/stop", fit, express.json(), async (req: Request, res: Response) => {
   await runs.stop(invocationOf(req), String(req.body?.issueKey ?? ""));
   res.json({ ok: true });

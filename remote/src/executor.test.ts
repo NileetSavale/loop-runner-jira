@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "@a2a-js/sdk";
-import { parseReply, textOf, workItemFrom } from "./executor.js";
+import { approvalAsk, parseApproval, parseReply, textOf, workItemFrom } from "./executor.js";
 import { attemptStep, describe, modelName, specFor, stepFor, stepsMarkdown, target } from "./runs.js";
 import { contextFrom, lastRun, plain } from "./jira.js";
 
@@ -164,4 +164,16 @@ test("a project's pipeline goes with its work items unless one is already set", 
   assert.equal(withDefaults({ key: "P-1", summary: "", description: "" }, settings.get("s", "P")).pipeline, "quick");
   settings.set("s", "P", "https://github.com/o/r", "npm test", "me");
   assert.equal(withDefaults({ key: "P-1", summary: "", description: "" }, settings.get("s", "P")).pipeline, undefined);
+});
+
+test("approval replies and the approval step on the timeline", () => {
+  assert.deepEqual(parseApproval("approve"), { accept: true, note: "" });
+  assert.deepEqual(parseApproval("LGTM!"), { accept: true, note: "" });
+  assert.deepEqual(parseApproval("reject: it changes the public API"), { accept: false, note: "it changes the public API" });
+  assert.deepEqual(parseApproval("No, keep refunds as they are"), { accept: false, note: "keep refunds as they are" });
+  assert.equal(parseApproval("maybe later?"), null);
+  assert.match(approvalAsk("-a\n+b"), /```diff\n-a\n\+b\n```/);
+  assert.equal(stepFor({ id: 1, kind: "cascade", step: "approve", step_kind: "approve", waiting: true, files: ["src/money.js"] })?.title, "Waiting for your approval");
+  assert.deepEqual(stepFor({ id: 2, kind: "cascade", step: "approved", accept: false, why: "too broad" }),
+    { kind: "approval", ok: false, title: "Turned down by a person", detail: "too broad" });
 });

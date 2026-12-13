@@ -63,6 +63,21 @@ const ASK = "This work item doesn't say which repo to fix, and its project has n
   + `Or reply **demo** and a bug name to try me on our demo shop:\n${BUGS}`;
 const ASK_AGAIN = `I didn't catch that. ${ASK}`;
 
+// "approve" / "yes" / "lgtm", or "reject"/"no" with the reason after it
+export function parseApproval(text: string): { accept: boolean; note: string } | null {
+  const t = text.trim();
+  if (/^(approve[ds]?|yes|y|ok(ay)?|lgtm|ship it|go ahead)\b/i.test(t)) return { accept: true, note: "" };
+  const no = t.match(/^(reject(ed)?|no|n|turn(ed)? (it )?down|don'?t)\b[\s:,.-]*(.*)$/is);
+  return no ? { accept: false, note: no[5].trim() } : null;
+}
+
+// What the agent asks while a fix waits for approval, with the fix to look at
+export function approvalAsk(diff: string) {
+  return "**The fix passed and the reviewer accepted it. Approve it to open the pull request?**\n"
+    + "Reply **approve**, or **reject** and why (Loop Runner tries again with your reason)."
+    + (diff ? `\n\n\`\`\`diff\n${diff}\n\`\`\`` : "");
+}
+
 function message(taskId: string, contextId: string, text: string): Message {
   return {
     role: Role.ROLE_AGENT, messageId: crypto.randomUUID(), taskId, contextId, metadata: {}, extensions: [],
@@ -81,11 +96,16 @@ export class LoopRunnerExecutor implements AgentExecutor {
   constructor(private store: FileTaskStore, private runs: Runs, private resolve: (invocation: Invocation, item: WorkItem) => WorkItem) {
     runs.onChange((key, run) => {
       for (const t of store.forRun(key)) {
-        if (t.status?.state !== TaskState.TASK_STATE_WORKING) continue;
-        // Jira's agent view shows the status message: the whole timeline so far, not just the latest line
-        const status = { state: STATES[run.status], message: message(t.id, t.contextId, stepsMarkdown(run.steps) || run.latest),
-                         timestamp: new Date().toISOString() };
-        store.save({ ...t, status }).catch((e) => console.warn(e));
+        const state = t.status?.state;
+        if (state !== TaskState.TASK_STATE_WORKING && state !== TaskState.TASK_STATE_INPUT_REQUIRED) continue;
+        // Jira's agent view shows the status message: the whole timeline so far, not just the latest line.
+        // While Loop Runner waits for approval the task needs input: the fix to look at, and how to answer.
+        const timeline = stepsMarkdown(run.steps) || run.latest;
+        const waiting = run.status === "running" && run.awaiting;
+        const text = waiting ? `${timeline}\n\n${approvalAsk(run.awaiting!.diff)}` : timeline;
+        const status = { state: waiting ? TaskState.TASK_STATE_INPUT_REQUIRED : STATES[run.status],
+                         message: message(t.id, t.contextId, text), timestamp: new Date().toISOString() };
+        store.save({ ...t, status, metadata: { ...t.metadata, awaitingApproval: waiting ? "1" : "" } }).catch((e) => console.warn(e));
       }
     });
   }
@@ -99,6 +119,21 @@ export class LoopRunnerExecutor implements AgentExecutor {
       status: { state, message: message(taskId, contextId, text), timestamp: new Date().toISOString() },
     });
 
+    // A reply to "approve this fix?": pass it to the run that waits, which carries on
+    if (earlier?.status?.state === TaskState.TASK_STATE_INPUT_REQUIRED && earlier.metadata?.awaitingApproval === "1") {
+      const runKey = String(earlier.metadata.runKey ?? "");
+      const answer = parseApproval(textOf(userMessage));
+      if (!answer) {
+        eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, `I didn't catch that. ${approvalAsk("")}`,
+                                              { runKey, awaitingApproval: "1" })));
+        return;
+      }
+      const error = await this.runs.answer(runKey, answer.accept, answer.note);
+      eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING,
+        error ?? (answer.accept ? "Approved: opening the pull request." : `Turned down: ${answer.note || "no reason given"}. Trying again with that.`),
+        { runKey })));
+      return;
+    }
     // A reply to "which repo?": the work item is the one asked about, the reply says what to run
     const asked = earlier?.status?.state === TaskState.TASK_STATE_INPUT_REQUIRED ? earlier.metadata?.awaitingRepo : undefined;
     const key = typeof asked === "string" ? asked : workItemFrom(userMessage)?.key;

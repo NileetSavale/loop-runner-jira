@@ -1,7 +1,7 @@
 // The Loop Runner panel on a work item: start a run, watch it, stop it. The run happens on the Loop Runner remote;
 // this only asks it what's going on (invokeRemote, signed by Forge).
 import React, { useCallback, useEffect, useState } from "react";
-import ForgeReconciler, { Button, Inline, Link, Lozenge, SectionMessage, Select, Stack, Strong, Text, useProductContext } from "@forge/react";
+import ForgeReconciler, { Button, CodeBlock, Inline, Link, Lozenge, SectionMessage, Select, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
 import { invokeRemote } from "@forge/bridge";
 
 const call = async (path, issueKey, extra = {}) => (await invokeRemote({ path, method: "POST", body: { issueKey, ...extra } })).body ?? {};
@@ -10,7 +10,7 @@ const LOOK = { running: "inprogress", passed: "success", failed: "removed", stop
 const WORD = { running: "Working", passed: "Fixed", failed: "Gave up", stopped: "Stopped" };
 
 const STEP_LOOK = (ok) => (ok === true ? "success" : ok === false ? "removed" : "inprogress");
-const STEP_WORD = { read: "Read", attempt: "Attempt", review: "Review", handover: "Handover", pr: "Pull request", outcome: "Result" };
+const STEP_WORD = { read: "Read", attempt: "Attempt", review: "Review", handover: "Handover", approval: "Approval", pr: "Pull request", outcome: "Result" };
 
 // One step of the run: what kind, how it went, and why
 function StepRow({ step }) {
@@ -30,6 +30,7 @@ function Panel() {
   const [run, setRun] = useState(undefined);
   const [demo, setDemo] = useState(null);   // the demo bugs, offered when the work item names no repo
   const [bug, setBug] = useState(null);
+  const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
 
@@ -55,6 +56,15 @@ function Panel() {
     setBusy(false);
   };
 
+  const answer = async (accept) => {
+    setBusy(true);
+    setRefused("");
+    const result = await call("/panel/approve", issueKey, { accept, note });
+    if (result.refused) setRefused(result.refused); else setNote("");
+    setBusy(false);
+    refresh();
+  };
+
   if (run === undefined) return <Text>Loading…</Text>;
   return (
     <Stack space="space.150">
@@ -74,7 +84,18 @@ function Panel() {
             <Text>Check: {run.verifyCommand}</Text>
           </Inline>
           {(run.steps ?? []).map((step, i) => <StepRow key={i} step={step} />)}
-          {run.status === "running" && <Text>Working on the next step…</Text>}
+          {run.status === "running" && run.awaiting && (
+            <Stack space="space.100">
+              {run.awaiting.diff && <CodeBlock language="diff" text={run.awaiting.diff} />}
+              <TextArea placeholder="If you turn it down, say why: Loop Runner tries again with your reason" value={note}
+                        onChange={(e) => setNote(e.target.value)} />
+              <Inline space="space.100">
+                <Button appearance="primary" isDisabled={busy} onClick={() => answer(true)}>Approve and open the pull request</Button>
+                <Button appearance="warning" isDisabled={busy} onClick={() => answer(false)}>Turn down</Button>
+              </Inline>
+            </Stack>
+          )}
+          {run.status === "running" && !run.awaiting && <Text>Working on the next step…</Text>}
         </Stack>
       )}
       <Inline space="space.100">
