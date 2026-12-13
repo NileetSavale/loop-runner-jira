@@ -45,6 +45,7 @@ function Panel() {
             <Lozenge appearance={LOOK[run.status]}>{WORD[run.status]}</Lozenge>
             <Text>Check: {run.verifyCommand}</Text>
           </Inline>
+          <Text>{run.sources?.length ? `Read: ${run.sources.join(", ")}` : "No comments or linked work items to read"}</Text>
           {run.lines.slice(-6).map((line, i) => <Text key={i}>{line.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")}</Text>)}
           {run.prUrl && <Link href={run.prUrl} openNewTab>Open the pull request</Link>}
         </Stack>

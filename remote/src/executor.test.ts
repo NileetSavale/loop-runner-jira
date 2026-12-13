@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "@a2a-js/sdk";
 import { workItemFrom } from "./executor.js";
-import { describe, target } from "./runs.js";
+import { describe, specFor, target } from "./runs.js";
+import { contextFrom } from "./jira.js";
 
 const msg = (parts: unknown[]) => ({ parts } as unknown as Message);
 
@@ -38,4 +39,26 @@ test("Start work sends only the browsing context", () => {
 
 test("says why a run stopped before any attempt", () => {
   assert.deepEqual(describe({ id: 4, kind: "failed", reason: "No package-lock.json found." }), ["Stopped: No package-lock.json found."]);
+});
+
+test("gathers comments, links, parent and pages, leaving out the app's own comments", () => {
+  const issue = { key: "SHOP-2", fields: {
+    parent: { key: "SHOP-1", fields: { summary: "Checkout" } },
+    comment: { comments: [
+      { body: "Happens only with coupons over 5%", author: { displayName: "Ana", accountType: "atlassian" } },
+      { body: "Loop Runner started on ...", author: { displayName: "Loop Runner for Jira", accountType: "app" } },
+    ] },
+    issuelinks: [{ type: { outward: "blocks", inward: "is blocked by" }, outwardIssue: { key: "SHOP-3", fields: { summary: "Launch sale" } } }],
+  } };
+  const linked = [{ key: "SHOP-3", fields: { summary: "Launch sale", status: { name: "To Do" }, description: "Sale starts Friday" } }];
+  const { context, sources } = contextFrom(issue, linked, [{ object: { title: "Checkout rules", url: "https://x/wiki/1" } }]);
+  assert.deepEqual(sources, ["parent SHOP-1", "1 comment", "SHOP-3 (blocks)", 'page "Checkout rules"']);
+  assert.match(context, /Ana: Happens only with coupons over 5%/);
+  assert.match(context, /blocks SHOP-3 \(To Do\): Launch sale\nSale starts Friday/);
+  assert.doesNotMatch(context, /Loop Runner started/);
+});
+
+test("the task carries the context under its own heading", () => {
+  assert.equal(specFor({ key: "A-1", summary: "S", description: "D", context: "C" }), "S\n\nD\n\n## Context from Jira\nC");
+  assert.equal(specFor({ key: "A-1", summary: "S", description: "D" }), "S\n\nD");
 });

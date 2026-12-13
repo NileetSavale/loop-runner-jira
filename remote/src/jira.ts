@@ -20,15 +20,83 @@ function adf(lines: string[]) {
   };
 }
 
-// The v2 API gives the description as plain text, which is what the run's spec needs
-export async function getIssue(invocation: Invocation, issueKey: string): Promise<{ key: string; summary: string; description: string } | undefined> {
+const MAX_COMMENTS = 8;
+const MAX_LINKED = 5;
+const clip = (s: string | null | undefined, n: number) => {
+  const t = (s ?? "").trim();
+  return t.length > n ? `${t.slice(0, n)}…` : t;
+};
+
+type V2Issue = {
+  key: string;
+  fields: {
+    summary?: string; description?: string | null; status?: { name?: string };
+    parent?: { key: string; fields?: { summary?: string } };
+    comment?: { comments?: { body?: string; author?: { displayName?: string; accountType?: string } }[] };
+    issuelinks?: { type?: { inward?: string; outward?: string }; inwardIssue?: V2Issue; outwardIssue?: V2Issue }[];
+  };
+};
+type RemoteLink = { object?: { title?: string; url?: string } };
+
+export type WorkItemWithContext = { key: string; summary: string; description: string; context: string; sources: string[] };
+
+// What the team already knows about the work item, as the fixer should read it, and a short list of where it came
+// from for people to see. Loop Runner's own comments are left out: they describe earlier runs, not the problem.
+export function contextFrom(issue: V2Issue, linked: V2Issue[], links: RemoteLink[]): { context: string; sources: string[] } {
+  const parts: string[] = [];
+  const sources: string[] = [];
+  const parent = issue.fields.parent;
+  if (parent) {
+    parts.push(`### Parent ${parent.key}: ${parent.fields?.summary ?? ""}`);
+    sources.push(`parent ${parent.key}`);
+  }
+  const comments = (issue.fields.comment?.comments ?? [])
+    .filter((c) => c.author?.accountType !== "app" && c.body?.trim())
+    .slice(-MAX_COMMENTS);
+  if (comments.length) {
+    parts.push("### Comments", ...comments.map((c) => `- ${c.author?.displayName ?? "Someone"}: ${clip(c.body, 600)}`));
+    sources.push(`${comments.length} comment${comments.length === 1 ? "" : "s"}`);
+  }
+  for (const link of (issue.fields.issuelinks ?? []).slice(0, MAX_LINKED)) {
+    const other = link.outwardIssue ?? link.inwardIssue;
+    if (!other) continue;
+    const relation = (link.outwardIssue ? link.type?.outward : link.type?.inward) ?? "relates to";
+    const full = linked.find((l) => l.key === other.key) ?? other;
+    parts.push(`### This work item ${relation} ${other.key} (${full.fields.status?.name ?? "unknown status"}): ${full.fields.summary ?? ""}`,
+      clip(full.fields.description, 800));
+    sources.push(`${other.key} (${relation})`);
+  }
+  const pages = links.filter((l) => l.object?.url && l.object?.title).slice(0, MAX_LINKED);
+  if (pages.length) {
+    parts.push("### Linked pages", ...pages.map((p) => `- ${p.object!.title}: ${p.object!.url}`));
+    sources.push(...pages.map((p) => `page "${p.object!.title}"`));
+  }
+  return { context: parts.filter(Boolean).join("\n"), sources };
+}
+
+// The work item and its context, read as the app. The v2 API gives text fields as plain text, which is what the
+// run's spec needs.
+export async function getIssue(invocation: Invocation, issueKey: string): Promise<WorkItemWithContext | undefined> {
   if (!invocation.systemToken || !invocation.apiBaseUrl) return undefined;
-  const res = await fetch(`${invocation.apiBaseUrl}/rest/api/2/issue/${encodeURIComponent(issueKey)}?fields=summary,description`, {
-    headers: { authorization: `Bearer ${invocation.systemToken}`, accept: "application/json" },
-  });
-  if (!res.ok) return undefined;
-  const issue = await res.json() as { key: string; fields: { summary?: string; description?: string | null } };
-  return { key: issue.key, summary: issue.fields.summary ?? issue.key, description: issue.fields.description ?? "" };
+  const get = async <T>(path: string): Promise<T | undefined> => {
+    const res = await fetch(`${invocation.apiBaseUrl}${path}`, {
+      headers: { authorization: `Bearer ${invocation.systemToken}`, accept: "application/json" },
+    });
+    return res.ok ? (res.json() as Promise<T>) : undefined;
+  };
+  const key = encodeURIComponent(issueKey);
+  const issue = await get<V2Issue>(`/rest/api/2/issue/${key}?fields=summary,description,status,parent,comment,issuelinks`);
+  if (!issue) return undefined;
+  const others = (issue.fields.issuelinks ?? []).slice(0, MAX_LINKED)
+    .map((l) => (l.outwardIssue ?? l.inwardIssue)?.key).filter((k): k is string => !!k);
+  const [linked, links] = await Promise.all([
+    Promise.all(others.map((k) => get<V2Issue>(`/rest/api/2/issue/${encodeURIComponent(k)}?fields=summary,description,status`))),
+    get<RemoteLink[]>(`/rest/api/2/issue/${key}/remotelink`),
+  ]);
+  return {
+    key: issue.key, summary: issue.fields.summary ?? issue.key, description: issue.fields.description ?? "",
+    ...contextFrom(issue, linked.filter((l): l is V2Issue => !!l), links ?? []),
+  };
 }
 
 export async function comment(invocation: Invocation, issueKey: string, lines: string[]) {

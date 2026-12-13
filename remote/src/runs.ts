@@ -16,11 +16,13 @@ export const config = {
   runsPerSitePerDay: Number(process.env.RUNS_PER_SITE_PER_DAY ?? 10),
 };
 
-export type WorkItem = { key: string; summary: string; description: string };
+// context: what the team already wrote about it (comments, linked work items, pages); sources: where that came from
+export type WorkItem = { key: string; summary: string; description: string; context?: string; sources?: string[] };
 export type RunStatus = "running" | "passed" | "failed" | "stopped";
 export type Run = {
   issueKey: string; repoUrl: string; verifyCommand: string; status: RunStatus; sessionId?: string;
   lines: string[];  // what was posted on the work item, oldest first
+  sources: string[];  // the context it read, for the panel
   latest: string; prUrl?: string; startedAt: string;
 };
 export type RunListener = (run: Run) => void;
@@ -31,6 +33,12 @@ export function target(description: string) {
   // Jira often turns a pasted URL into a smart link, so the line holds link markup around it: keep only the repo URL
   const repo = line("Repo")?.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+/)?.[0]?.replace(/\.git$/, "");
   return { repoUrl: repo ?? config.repoUrl, verifyCommand: line("Check") ?? config.verifyCommand };
+}
+
+// The task the fixer gets: the work item as written, then what the team already knows about it
+export function specFor(item: WorkItem) {
+  const base = `${item.summary}\n\n${item.description}`;
+  return item.context ? `${base}\n\n## Context from Jira\n${item.context}` : base;
 }
 
 const short = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -77,7 +85,7 @@ export class Runs {
     this.starts.set(invocation.installationId, [...recent, Date.now()]);
 
     const run: Run = {
-      issueKey: item.key, repoUrl, verifyCommand, status: "running", lines: [], startedAt: new Date().toISOString(),
+      issueKey: item.key, repoUrl, verifyCommand, status: "running", lines: [], sources: item.sources ?? [], startedAt: new Date().toISOString(),
       latest: `Working on ${item.key} in ${repoUrl}. Done means \`${verifyCommand}\` passes.`,
     };
     this.runs.set(this.id(invocation, item.key), run);
@@ -103,13 +111,17 @@ export class Runs {
     try {
       ({ id: run.sessionId } = await startSession({
         name: `${item.key}: ${item.summary}`.slice(0, 120), repoUrl: run.repoUrl, branch: config.branch,
-        verifyCommand: run.verifyCommand, title: item.summary, spec: `${item.summary}\n\n${item.description}`,
+        verifyCommand: run.verifyCommand, title: item.summary, spec: specFor(item),
         model: config.model, maxIterations: config.maxIterations, maxCostUsd: config.maxCostUsd,
       }));
     } catch (e) {
       return end("failed", [`Couldn't start: ${(e as Error).message}`]);
     }
-    await say([`Loop Runner started on ${run.repoUrl}.`, `Done means \`${run.verifyCommand}\` passes. Up to ${config.maxIterations} attempts.`]);
+    await say([
+      `Loop Runner started on ${run.repoUrl}.`,
+      item.sources?.length ? `Read: ${item.sources.join(", ")}.` : "No comments or linked work items to read.",
+      `Done means \`${run.verifyCommand}\` passes. Up to ${config.maxIterations} attempts.`,
+    ]);
 
     let seen = 0;
     const report = async () => {
