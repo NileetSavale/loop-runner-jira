@@ -155,6 +155,12 @@ export class LoopRunnerExecutor implements AgentExecutor {
       item = reply.kind === "demo" ? demoItem(item, reply.bug)
         : { ...item, description: `${item.description}\n\nRepo: ${reply.repoUrl}\nCheck: ${reply.check}` };
     } else if (!namesRepo(item.description)) {
+      // Asked for the demo outright (a conversation starter, or "demo …" in chat): run it. The word "demo" has to be
+      // there, so a work item's own title can't start the demo by accident.
+      const wants = /\bdemo\b/i.test(textOf(userMessage)) ? parseReply(textOf(userMessage)) : null;
+      if (wants?.kind === "demo") item = demoItem(item, wants.bug);
+    }
+    if (item && !namesRepo(item.description)) {
       // Never guess: fixing some other repo would ignore what the work item is about
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, ASK, { awaitingRepo: item.key })));
       return;

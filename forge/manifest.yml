@@ -12,6 +12,10 @@ modules:
       icon: resource:agent-resources;icons/loop-runner.svg
       description: Fixes a work item in a loop of attempts until its check passes,
         says why each attempt failed, and opens a pull request.
+      conversationStarters:
+        - Fix this work item
+        - "Try the demo: fix the coupon bug in the demo shop"
+        - "Try the demo: fix the tax rounding bug in the demo shop"
       productContexts:
         - jira
       protocols:
