@@ -5,7 +5,7 @@ import express, { type Request, type Response } from "express";
 import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
-import { getIssue } from "./jira.js";
+import { comment, getIssue } from "./jira.js";
 import { Runs } from "./runs.js";
 import { FileTaskStore } from "./store.js";
 
@@ -73,7 +73,13 @@ app.post("/events/issue-updated", fit, express.json(), async (req: Request, res:
   if (!added || !event.issue?.key) return;
   const invocation = invocationOf(req);
   const item = await getIssue(invocation, event.issue.key);
-  if (item) console.log(`Label added on ${item.key}:`, JSON.stringify(runs.start(invocation, item)).slice(0, 200));
+  if (!item) return;
+  if (!namesRepo(item.description))  // never guess a repo: say what's missing instead
+    return comment(invocation, item.key, [
+      `Loop Runner saw the ${LABEL} label but this work item doesn't say which repo to fix.`,
+      "Add a line like \"Repo: https://github.com/owner/name\" and one like \"Check: npm test\" to the description, then add the label again.",
+    ]);
+  console.log(`Label added on ${item.key}:`, JSON.stringify(runs.start(invocation, item)).slice(0, 200));
 });
 
 const port = Number(process.env.PORT ?? 3000);

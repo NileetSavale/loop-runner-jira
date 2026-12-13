@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Message } from "@a2a-js/sdk";
-import { workItemFrom } from "./executor.js";
+import { parseReply, textOf, workItemFrom } from "./executor.js";
 import { attemptStep, describe, modelName, specFor, stepFor, stepsMarkdown, target } from "./runs.js";
 import { contextFrom, lastRun, plain } from "./jira.js";
 
@@ -128,4 +128,14 @@ test("a demo run is the chosen bug on the demo repo, keeping the work item's con
   assert.equal(demoItem({ key: "J-1", summary: "", description: "" }, "nope"), undefined);
   assert.equal(namesRepo("Fix it\nRepo: https://github.com/o/r"), true);
   assert.equal(namesRepo("Fix it"), false);
+});
+
+test("a reply to 'which repo?' picks a demo bug or names a repo", () => {
+  assert.deepEqual(parseReply("demo coupon please"), { kind: "demo", bug: "coupon" });
+  assert.deepEqual(parseReply("demo"), { kind: "demo", bug: "coupon" });
+  assert.deepEqual(parseReply("try the tax one"), { kind: "demo", bug: "tax" });
+  assert.deepEqual(parseReply("Repo: https://github.com/o/r.git\nCheck: pytest -q"), { kind: "repo", repoUrl: "https://github.com/o/r", check: "pytest -q" });
+  assert.deepEqual(parseReply("https://github.com/o/r"), { kind: "repo", repoUrl: "https://github.com/o/r", check: "npm test" });
+  assert.equal(parseReply("hello?"), null);
+  assert.equal(textOf(msg([{ content: { $case: "text", value: "demo" } }, { content: { $case: "data", value: {} } }])), "demo");
 });

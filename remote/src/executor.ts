@@ -3,6 +3,7 @@
 import { type Message, Role, type Task, TaskState } from "@a2a-js/sdk";
 import { AgentEvent, type AgentExecutor } from "@a2a-js/sdk/server";
 import type { ForgeUser } from "./fit.js";
+import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { getIssue } from "./jira.js";
 import type { FileTaskStore } from "./store.js";
 import { type Runs, stepsMarkdown, type WorkItem } from "./runs.js";
@@ -37,6 +38,31 @@ export function workItemFrom(message: Message): WorkItem | undefined {
   };
 }
 
+// All the text the user sent (their reply, when answering a question)
+export function textOf(message: Message) {
+  return message.parts.map((p) => record(record(p).content)).filter((c) => c.$case === "text").map((c) => String(c.value)).join("\n");
+}
+
+const BUG_WORDS: [RegExp, string][] = [
+  [/quantit/i, "quantity"], [/coupon|discount/i, "coupon"], [/shipping|\$50/i, "shipping"],
+  [/receipt|format|cents/i, "format"], [/tax|refund|round/i, "tax"],
+];
+
+// What a reply to "which repo?" asks for: a demo bug, a repo of its own, or (null) nothing understood
+export function parseReply(text: string): { kind: "demo"; bug: string } | { kind: "repo"; repoUrl: string; check: string } | null {
+  const repo = text.match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+/)?.[0]?.replace(/\.git$/, "");
+  if (repo) return { kind: "repo", repoUrl: repo, check: text.match(/^\s*Check:\s*(\S.*)$/im)?.[1]?.trim() ?? "npm test" };
+  if (!/\bdemo\b/i.test(text) && !BUG_WORDS.some(([w]) => w.test(text))) return null;
+  return { kind: "demo", bug: BUG_WORDS.find(([w]) => w.test(text))?.[1] ?? "coupon" };
+}
+
+const BUGS = DEMO_BUGS.map((b) => `- ${b.key}: ${b.title}`).join("\n");
+const ASK = "This work item doesn't say which repo to fix, so I haven't started.\n\n"
+  + "Reply with the repo and the check that should pass, for example:\n"
+  + "`Repo: https://github.com/owner/name`\n`Check: npm test`\n\n"
+  + `Or reply **demo** and a bug name to try me on our demo shop:\n${BUGS}`;
+const ASK_AGAIN = `I didn't catch that. ${ASK}`;
+
 function message(taskId: string, contextId: string, text: string): Message {
   return {
     role: Role.ROLE_AGENT, messageId: crypto.randomUUID(), taskId, contextId, metadata: {}, extensions: [],
@@ -64,27 +90,44 @@ export class LoopRunnerExecutor implements AgentExecutor {
   }
 
   async execute(requestContext: Parameters<AgentExecutor["execute"]>[0], eventBus: Parameters<AgentExecutor["execute"]>[1]) {
-    const { taskId, contextId, userMessage, context } = requestContext;
+    const { taskId, contextId, userMessage, context, task: earlier } = requestContext;
     const invocation = (context.user as ForgeUser).invocation;
-    const task = (state: TaskState, text: string, runKey?: string): Task => ({
-      id: taskId, contextId, artifacts: [], history: [userMessage], metadata: runKey ? { runKey } : {},
+    const history = [...(earlier?.history ?? []), userMessage];
+    const task = (state: TaskState, text: string, metadata: Record<string, string> = {}): Task => ({
+      id: taskId, contextId, artifacts: [], history, metadata,
       status: { state, message: message(taskId, contextId, text), timestamp: new Date().toISOString() },
     });
 
-    const sent = workItemFrom(userMessage);
-    // The work item as Jira has it (the message may carry only its key); what was sent if it can't be read
-    const item = sent && ((await getIssue(invocation, sent.key)) ?? sent);
+    // A reply to "which repo?": the work item is the one asked about, the reply says what to run
+    const asked = earlier?.status?.state === TaskState.TASK_STATE_INPUT_REQUIRED ? earlier.metadata?.awaitingRepo : undefined;
+    const key = typeof asked === "string" ? asked : workItemFrom(userMessage)?.key;
+    const found = key ? await getIssue(invocation, key) : undefined;
+    // The work item as Jira has it; what the message itself carried if it can't be read
+    let item: WorkItem | undefined = found ?? (key ? workItemFrom(userMessage) : undefined);
     if (!item) {
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_REJECTED,
         "Assign me a work item: I fix the code it describes, and need its key to report back.")));
       return;
     }
-    const started = this.runs.start(invocation, item);
+    if (typeof asked === "string") {
+      const reply = parseReply(textOf(userMessage));
+      if (!reply) {
+        eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, ASK_AGAIN, { awaitingRepo: item.key })));
+        return;
+      }
+      item = reply.kind === "demo" ? demoItem(item, reply.bug)
+        : { ...item, description: `${item.description}\n\nRepo: ${reply.repoUrl}\nCheck: ${reply.check}` };
+    } else if (!namesRepo(item.description)) {
+      // Never guess: fixing some other repo would ignore what the work item is about
+      eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, ASK, { awaitingRepo: item.key })));
+      return;
+    }
+    const started = this.runs.start(invocation, item!);
     if ("refused" in started) {
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_REJECTED, started.refused)));
       return;
     }
-    eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING, started.run.latest, started.key)));
+    eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING, started.run.latest, { runKey: started.key })));
   }
 
   async cancelTask(taskId: string, eventBus: Parameters<AgentExecutor["cancelTask"]>[1]) {
