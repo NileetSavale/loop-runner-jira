@@ -22,6 +22,7 @@ function adf(lines: string[]) {
 
 const MAX_COMMENTS = 8;
 const MAX_LINKED = 5;
+const MAX_HISTORY_CHARS = 1500;
 const clip = (s: string | null | undefined, n: number) => {
   const t = (s ?? "").trim();
   return t.length > n ? `${t.slice(0, n)}…` : t;
@@ -38,11 +39,11 @@ type V2Issue = {
 };
 type RemoteLink = { object?: { title?: string; url?: string } };
 
-export type WorkItemWithContext = { key: string; summary: string; description: string; context: string; sources: string[] };
+export type WorkItemWithContext = { key: string; summary: string; description: string; context: string; history?: string; sources: string[] };
 
 // What the team already knows about the work item, as the fixer should read it, and a short list of where it came
 // from for people to see. Loop Runner's own comments are left out: they describe earlier runs, not the problem.
-export function contextFrom(issue: V2Issue, linked: V2Issue[], links: RemoteLink[]): { context: string; sources: string[] } {
+export function contextFrom(issue: V2Issue, linked: V2Issue[], links: RemoteLink[]): { context: string; history?: string; sources: string[] } {
   const parts: string[] = [];
   const sources: string[] = [];
   const parent = issue.fields.parent;
@@ -50,9 +51,8 @@ export function contextFrom(issue: V2Issue, linked: V2Issue[], links: RemoteLink
     parts.push(`### Parent ${parent.key}: ${parent.fields?.summary ?? ""}`);
     sources.push(`parent ${parent.key}`);
   }
-  const comments = (issue.fields.comment?.comments ?? [])
-    .filter((c) => c.author?.accountType !== "app" && c.body?.trim())
-    .slice(-MAX_COMMENTS);
+  const all = (issue.fields.comment?.comments ?? []).filter((c) => c.body?.trim());
+  const comments = all.filter((c) => c.author?.accountType !== "app").slice(-MAX_COMMENTS);
   if (comments.length) {
     parts.push("### Comments", ...comments.map((c) => `- ${c.author?.displayName ?? "Someone"}: ${clip(c.body, 600)}`));
     sources.push(`${comments.length} comment${comments.length === 1 ? "" : "s"}`);
@@ -71,7 +71,17 @@ export function contextFrom(issue: V2Issue, linked: V2Issue[], links: RemoteLink
     parts.push("### Linked pages", ...pages.map((p) => `- ${p.object!.title}: ${p.object!.url}`));
     sources.push(...pages.map((p) => `page "${p.object!.title}"`));
   }
-  return { context: parts.filter(Boolean).join("\n"), sources };
+  // Kept apart from what people wrote: it describes code that may have changed since, and a reviewer can be wrong
+  const run = lastRun(all.filter((c) => c.author?.accountType === "app").map((c) => c.body!.trim()));
+  if (run) sources.push("the last Loop Runner run");
+  return { context: parts.filter(Boolean).join("\n"), history: run && clip(run, MAX_HISTORY_CHARS), sources };
+}
+
+// The app's comments from its most recent run: everything from the last "Loop Runner started" on
+export function lastRun(appComments: string[]): string | undefined {
+  const start = appComments.findLastIndex((c) => c.startsWith("Loop Runner started"));
+  if (start < 0) return undefined;
+  return appComments.slice(start).map((c) => `- ${c.replace(/\s*\n+\s*/g, " ")}`).join("\n");
 }
 
 // The work item and its context, read as the app. The v2 API gives text fields as plain text, which is what the

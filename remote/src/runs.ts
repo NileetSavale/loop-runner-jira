@@ -16,8 +16,9 @@ export const config = {
   runsPerSitePerDay: Number(process.env.RUNS_PER_SITE_PER_DAY ?? 10),
 };
 
-// context: what the team already wrote about it (comments, linked work items, pages); sources: where that came from
-export type WorkItem = { key: string; summary: string; description: string; context?: string; sources?: string[] };
+// context: what people wrote about it (comments, linked work items, pages); history: Loop Runner's last run on it;
+// sources: where both came from
+export type WorkItem = { key: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
 export type RunStatus = "running" | "passed" | "failed" | "stopped";
 export type Run = {
   issueKey: string; repoUrl: string; verifyCommand: string; status: RunStatus; sessionId?: string;
@@ -36,9 +37,14 @@ export function target(description: string) {
 }
 
 // The task the fixer gets: the work item as written, then what the team already knows about it
+// Two separate sections: what people wrote is the problem; the last run is a lead to check, not a fact, since the
+// code may have changed since and a reviewer can be wrong
 export function specFor(item: WorkItem) {
-  const base = `${item.summary}\n\n${item.description}`;
-  return item.context ? `${base}\n\n## Context from Jira\n${item.context}` : base;
+  let spec = `${item.summary}\n\n${item.description}`;
+  if (item.context) spec += `\n\n## Context from Jira\n${item.context}`;
+  if (item.history) spec += "\n\n## The last Loop Runner run on this work item\nWhat it tried and why it stopped. The code "
+    + `may have changed since; treat this as a lead to check, not a fact.\n${item.history}`;
+  return spec;
 }
 
 const short = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n)}…` : s);

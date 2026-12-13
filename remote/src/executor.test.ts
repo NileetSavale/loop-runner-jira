@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Message } from "@a2a-js/sdk";
 import { workItemFrom } from "./executor.js";
 import { describe, specFor, target } from "./runs.js";
-import { contextFrom } from "./jira.js";
+import { contextFrom, lastRun } from "./jira.js";
 
 const msg = (parts: unknown[]) => ({ parts } as unknown as Message);
 
@@ -51,14 +51,23 @@ test("gathers comments, links, parent and pages, leaving out the app's own comme
     issuelinks: [{ type: { outward: "blocks", inward: "is blocked by" }, outwardIssue: { key: "SHOP-3", fields: { summary: "Launch sale" } } }],
   } };
   const linked = [{ key: "SHOP-3", fields: { summary: "Launch sale", status: { name: "To Do" }, description: "Sale starts Friday" } }];
-  const { context, sources } = contextFrom(issue, linked, [{ object: { title: "Checkout rules", url: "https://x/wiki/1" } }]);
-  assert.deepEqual(sources, ["parent SHOP-1", "1 comment", "SHOP-3 (blocks)", 'page "Checkout rules"']);
+  const { context, history, sources } = contextFrom(issue, linked, [{ object: { title: "Checkout rules", url: "https://x/wiki/1" } }]);
+  assert.deepEqual(sources, ["parent SHOP-1", "1 comment", "SHOP-3 (blocks)", 'page "Checkout rules"', "the last Loop Runner run"]);
   assert.match(context, /Ana: Happens only with coupons over 5%/);
+  assert.equal(history, "- Loop Runner started on ...");
   assert.match(context, /blocks SHOP-3 \(To Do\): Launch sale\nSale starts Friday/);
-  assert.doesNotMatch(context, /Loop Runner started/);
+  assert.doesNotMatch(context, /Loop Runner started/);  // people's context only
 });
 
 test("the task carries the context under its own heading", () => {
   assert.equal(specFor({ key: "A-1", summary: "S", description: "D", context: "C" }), "S\n\nD\n\n## Context from Jira\nC");
   assert.equal(specFor({ key: "A-1", summary: "S", description: "D" }), "S\n\nD");
+  assert.match(specFor({ key: "A-1", summary: "S", description: "D", context: "C", history: "- H" }),
+    /## Context from Jira\nC\n\n## The last Loop Runner run on this work item\n.*lead to check.*\n- H$/s);
+});
+
+test("the last run is the app's comments from its latest start", () => {
+  const comments = ["Loop Runner started on r.", "Gave up after 4 attempts.", "Loop Runner started on r.\nDone means x.", "The reviewer turned the fix down:\nedits the test"];
+  assert.equal(lastRun(comments), "- Loop Runner started on r. Done means x.\n- The reviewer turned the fix down: edits the test");
+  assert.equal(lastRun(["Unrelated app note"]), undefined);
 });
