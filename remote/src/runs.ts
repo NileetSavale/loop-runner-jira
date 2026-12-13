@@ -106,7 +106,8 @@ export function attemptStep(n: number, model: string, passed: boolean, checked?:
 // The timeline as Jira's agent view shows it (markdown)
 export function stepsMarkdown(steps: Step[]) {
   const mark = (ok?: boolean) => (ok === true ? "✅" : ok === false ? "❌" : "➡️");
-  return steps.map((s) => `${mark(s.ok)} **${s.title}**${s.url ? ` ([link](${s.url}))` : ""}${s.detail ? `\n   ${s.detail}` : ""}`).join("\n");
+  // A link goes on its own line: Jira turns a URL into a card, which looks broken inside brackets
+  return steps.map((s) => `${mark(s.ok)} **${s.title}**${s.detail ? `\n   ${s.detail}` : ""}${s.url ? `\n   ${s.url}` : ""}`).join("\n");
 }
 
 export class Runs {

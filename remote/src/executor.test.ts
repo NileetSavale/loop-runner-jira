@@ -94,5 +94,5 @@ test("the timeline: attempts, verdicts, handovers and pull requests as steps", (
     "Handed to Sonnet 4.6");
   assert.equal(stepFor({ id: 4, kind: "usage" }), null);
   assert.equal(stepsMarkdown([{ kind: "pr", ok: true, title: "Opened a pull request", url: "https://g/p/1" }]),
-    "✅ **Opened a pull request** ([link](https://g/p/1))");
+    "✅ **Opened a pull request**\n   https://g/p/1");
 });
