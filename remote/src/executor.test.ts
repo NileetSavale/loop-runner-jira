@@ -35,3 +35,7 @@ test("Start work sends only the browsing context", () => {
   const item = workItemFrom(msg([{ content: { $case: "data", value: { browsingContext: { url: "https://x.atlassian.net/browse/CLSD-6", product: "jsm" } } } }]));
   assert.equal(item?.key, "CLSD-6");
 });
+
+test("says why a run stopped before any attempt", () => {
+  assert.deepEqual(describe({ id: 4, kind: "failed", reason: "No package-lock.json found." }), ["Stopped: No package-lock.json found."]);
+});

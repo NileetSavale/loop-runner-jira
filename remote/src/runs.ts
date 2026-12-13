@@ -50,6 +50,7 @@ export function describe(e: LoopEvent): string[] | null {
   if (e.kind === "cascade" && e.step === "reviewed")
     return e.accept ? ["The reviewer accepted the fix."] : ["The reviewer turned the fix down:", short(String(e.why ?? ""), 600)];
   if (e.kind === "cascade" && e.reason) return [`Moving to ${e.model}: ${e.reason}.`];
+  if (e.kind === "failed") return [`Stopped: ${short(String(e.reason ?? ""), 600)}`];
   if (e.kind === "pull_request")
     return e.url ? [`Pull request: [${e.url}](${e.url})`] : [`No pull request: ${e.note ?? "unknown reason"}`];
   return null;
@@ -144,6 +145,7 @@ export class Runs {
           return end("passed", [`Fixed in ${tries} (${cost}).`]);  // the pull request has its own comment already
         if (session.status === "stopped") return end("stopped", ["Stopped."]);
         const last = session.iterations.at(-1);
+        if (!attempts) return end("failed", ["No attempts were made (the reason is above)."]);
         return end("failed", [
           `Gave up after ${tries} (${cost}). Last: ${run.latest}`,
           last ? `Check output (end): ${short(last.verify_output.slice(-800), 800)}` : "",
