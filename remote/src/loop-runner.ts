@@ -17,7 +17,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function startSession(input: {
   name: string; repoUrl: string; branch?: string; verifyCommand: string; title: string; spec: string; model: string;
-  maxIterations: number; maxCostUsd: number;
+  maxIterations: number; maxCostUsd: number; pipeline?: string;
 }) {
   return call<{ id: string }>("/sessions", {
     method: "POST",
@@ -25,6 +25,7 @@ export function startSession(input: {
       name: input.name, repo_url: input.repoUrl, branch: input.branch, verify_command: input.verifyCommand,
       model: input.model, max_iterations: input.maxIterations, max_cost_usd: input.maxCostUsd,
       cascade: true, open_pr: true, task: { title: input.title, spec: input.spec },
+      ...(input.pipeline ? { pipeline: input.pipeline } : {}),  // the project's pipeline; Loop Runner's default otherwise
       // On your own machine: a local copy of the repo and its check run without a container (LOCAL_CLONE=true)
       local_clone: process.env.LOCAL_CLONE === "true",
     }),
@@ -34,3 +35,6 @@ export function startSession(input: {
 export const getSession = (id: string) => call<Session>(`/sessions/${id}`);
 export const getEvents = (id: string) => call<LoopEvent[]>(`/sessions/${id}/events`);
 export const stopSession = (id: string) => call(`/sessions/${id}/stop`, { method: "POST" });
+
+export type Pipeline = { name: string; description?: string; error?: string };
+export const listPipelines = () => call<Pipeline[]>("/pipelines");

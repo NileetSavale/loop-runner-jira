@@ -3,7 +3,7 @@
 import { readJson, STATE_DIR, writeJson } from "./store.js";
 import type { WorkItem } from "./runs.js";
 
-export type ProjectSettings = { repoUrl: string; check: string; updatedBy: string; updatedAt: string };
+export type ProjectSettings = { repoUrl: string; check: string; pipeline?: string; updatedBy: string; updatedAt: string };
 
 const GITHUB_REPO = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/;
 
@@ -21,7 +21,8 @@ export class Settings {
   }
 
   // Saves the project's defaults, or says what's wrong with them. An empty repo clears them.
-  set(installationId: string, projectKey: string, repoUrl: string, check: string, by: string): { saved: ProjectSettings | null } | { error: string } {
+  // pipeline: one of Loop Runner's pipelines (the caller checks it exists), or empty for Loop Runner's default
+  set(installationId: string, projectKey: string, repoUrl: string, check: string, by: string, pipeline = ""): { saved: ProjectSettings | null } | { error: string } {
     const repo = repoUrl.trim().replace(/\.git$/, "").replace(/\/$/, "");
     if (!repo) {
       delete this.all[this.key(installationId, projectKey)];
@@ -31,7 +32,7 @@ export class Settings {
     if (!GITHUB_REPO.test(repo)) return { error: "Use a GitHub repo URL like https://github.com/owner/name" };
     const cmd = check.trim();
     if (!cmd || cmd.length > 200) return { error: "Give the check: a command that fails now and passes when the work is done, e.g. npm test" };
-    const saved = { repoUrl: repo, check: cmd, updatedBy: by, updatedAt: new Date().toISOString() };
+    const saved = { repoUrl: repo, check: cmd, ...(pipeline ? { pipeline } : {}), updatedBy: by, updatedAt: new Date().toISOString() };
     this.all[this.key(installationId, projectKey)] = saved;
     if (this.file) writeJson(this.file, this.all);
     return { saved };
@@ -42,6 +43,7 @@ export class Settings {
 // added only to the copy the run reads; the work item itself isn't changed.
 export function withDefaults(item: WorkItem, project?: ProjectSettings): WorkItem {
   if (!project) return item;
+  if (project.pipeline) item = { ...item, pipeline: item.pipeline ?? project.pipeline };
   const has = (name: string) => new RegExp(`^\\s*${name}:\\s*\\S`, "im").test(item.description);
   const extra = [has("Repo") ? "" : `Repo: ${project.repoUrl}`, has("Check") ? "" : `Check: ${project.check}`].filter(Boolean);
   return extra.length ? { ...item, description: `${item.description}\n\n${extra.join("\n")}` } : item;

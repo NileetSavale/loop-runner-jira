@@ -156,3 +156,12 @@ test("a project's default repo and check fill in what the work item doesn't say"
   assert.equal(settings.get("other-site", "SHOP"), undefined);
   assert.deepEqual(settings.set("s", "SHOP", "", "", "me"), { saved: null });
 });
+
+test("a project's pipeline goes with its work items unless one is already set", async () => {
+  const { Settings, withDefaults } = await import("./settings.js");
+  const settings = new Settings(null);
+  settings.set("s", "P", "https://github.com/o/r", "npm test", "me", "quick");
+  assert.equal(withDefaults({ key: "P-1", summary: "", description: "" }, settings.get("s", "P")).pipeline, "quick");
+  settings.set("s", "P", "https://github.com/o/r", "npm test", "me");
+  assert.equal(withDefaults({ key: "P-1", summary: "", description: "" }, settings.get("s", "P")).pipeline, undefined);
+});

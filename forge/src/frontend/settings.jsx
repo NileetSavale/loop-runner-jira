@@ -1,6 +1,6 @@
 // Project settings > Loop Runner: the project's default repo and check, so its work items need no Repo: line.
 import React, { useEffect, useState } from "react";
-import ForgeReconciler, { Button, Heading, HelperMessage, Inline, Label, SectionMessage, Stack, Text, Textfield, useProductContext } from "@forge/react";
+import ForgeReconciler, { Button, Heading, HelperMessage, Inline, Label, SectionMessage, Select, Stack, Text, Textfield, useProductContext } from "@forge/react";
 import { invokeRemote } from "@forge/bridge";
 
 const call = async (body) => (await invokeRemote({ path: "/project/settings", method: "POST", body })).body ?? {};
@@ -9,6 +9,8 @@ function Settings() {
   const projectKey = useProductContext()?.extension?.project?.key;
   const [repoUrl, setRepoUrl] = useState("");
   const [check, setCheck] = useState("");
+  const [pipeline, setPipeline] = useState("");
+  const [pipelines, setPipelines] = useState([]);
   const [saved, setSaved] = useState(undefined);
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -19,22 +21,29 @@ function Settings() {
       setSaved(answer.saved ?? null);
       setRepoUrl(answer.saved?.repoUrl ?? "");
       setCheck(answer.saved?.check ?? "");
+      setPipeline(answer.saved?.pipeline ?? "");
+      setPipelines(answer.pipelines ?? []);
     });
   }, [projectKey]);
 
   const save = async (clear = false) => {
     setBusy(true);
-    const answer = await call({ projectKey, save: true, repoUrl: clear ? "" : repoUrl, check: clear ? "" : check });
+    const answer = await call({ projectKey, save: true, repoUrl: clear ? "" : repoUrl, check: clear ? "" : check, pipeline: clear ? "" : pipeline });
     if (answer.error) setMessage({ appearance: "error", text: answer.error });
     else {
       setSaved(answer.saved);
-      if (clear) { setRepoUrl(""); setCheck(""); }
+      if (clear) { setRepoUrl(""); setCheck(""); setPipeline(""); }
       setMessage({ appearance: "success", text: answer.saved ? "Saved. Work items in this project now use this repo and check." : "Cleared." });
     }
     setBusy(false);
   };
 
   if (saved === undefined) return <Text>Loading…</Text>;
+  // Loop Runner's pipelines, friendliest names for the ones it ships with; custom ones by their own name
+  const LABELS = { "reviewed-cascade": "Reviewed cascade (default)", quick: "Quick", careful: "Careful" };
+  const options = [{ label: LABELS["reviewed-cascade"], value: "" },
+    ...pipelines.filter((p) => p.name !== "reviewed-cascade").map((p) => ({ label: LABELS[p.name] ?? p.name, value: p.name }))];
+  const described = (pipelines.find((p) => p.name === (pipeline || "reviewed-cascade"))?.description ?? "").trim();
   return (
     <Stack space="space.200">
       <Heading size="medium">Loop Runner for {projectKey}</Heading>
@@ -48,6 +57,12 @@ function Settings() {
         <Label labelFor="check">Check</Label>
         <Textfield id="check" value={check} placeholder="npm test" onChange={(e) => setCheck(e.target.value)} />
         <HelperMessage>A command that fails now and passes when the work is done. Loop Runner keeps trying until it passes.</HelperMessage>
+      </Stack>
+      <Stack space="space.050">
+        <Label labelFor="pipeline">Pipeline</Label>
+        <Select inputId="pipeline" value={options.find((o) => o.value === pipeline) ?? options[0]} options={options}
+                onChange={(option) => setPipeline(option?.value ?? "")} />
+        <HelperMessage>{described}</HelperMessage>
       </Stack>
       <Inline space="space.100">
         <Button appearance="primary" isDisabled={busy} onClick={() => save()}>Save</Button>

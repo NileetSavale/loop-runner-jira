@@ -6,6 +6,7 @@ import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { comment, getIssue } from "./jira.js";
+import { listPipelines } from "./loop-runner.js";
 import { Runs, type WorkItem } from "./runs.js";
 import { Settings, withDefaults } from "./settings.js";
 import { FileTaskStore } from "./store.js";
@@ -70,15 +71,19 @@ app.post("/panel/stop", fit, express.json(), async (req: Request, res: Response)
 });
 
 // The project settings page (forge/src/settings): the project's default repo and check
-app.post("/project/settings", fit, express.json(), (req: Request, res: Response) => {
+app.post("/project/settings", fit, express.json(), async (req: Request, res: Response) => {
   const invocation = invocationOf(req);
   const projectKey = String(req.body?.projectKey ?? "");
   if (!projectKey) return res.status(400).json({ error: "No project" });
+  // The pipelines Loop Runner has (custom ones show up here too); broken ones are left out
+  const pipelines = (await listPipelines().catch(() => [])).filter((p) => !p.error).map(({ name, description }) => ({ name, description }));
   if (req.body?.save) {
+    const pipeline = String(req.body.pipeline ?? "");
+    if (pipeline && !pipelines.some((p) => p.name === pipeline)) return res.json({ error: `No pipeline called ${pipeline}` });
     const by = String(invocation.claims.principal ?? invocation.claims.sub ?? "someone");
-    return res.json(settings.set(invocation.installationId, projectKey, String(req.body.repoUrl ?? ""), String(req.body.check ?? ""), by));
+    return res.json({ ...settings.set(invocation.installationId, projectKey, String(req.body.repoUrl ?? ""), String(req.body.check ?? ""), by, pipeline), pipelines });
   }
-  res.json({ saved: settings.get(invocation.installationId, projectKey) ?? null });
+  res.json({ saved: settings.get(invocation.installationId, projectKey) ?? null, pipelines });
 });
 
 // Forge trigger on avi:jira:updated:issue: adding the loop-runner label starts a run

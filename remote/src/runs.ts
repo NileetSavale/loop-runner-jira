@@ -19,7 +19,7 @@ export const config = {
 
 // context: what people wrote about it (comments, linked work items, pages); history: Loop Runner's last run on it;
 // sources: where both came from
-export type WorkItem = { key: string; projectKey?: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
+export type WorkItem = { key: string; projectKey?: string; pipeline?: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
 export type RunStatus = "running" | "passed" | "failed" | "stopped";
 // One thing a person would want to see on the run's timeline. ok: true went well, false went badly, undefined neutral.
 export type Step = { kind: "read" | "attempt" | "review" | "handover" | "pr" | "outcome"; title: string; detail?: string; ok?: boolean; url?: string };
@@ -197,7 +197,7 @@ export class Runs {
       ({ id: run.sessionId } = await startSession({
         name: `${item.key}: ${item.summary}`.slice(0, 120), repoUrl: run.repoUrl, branch: config.branch,
         verifyCommand: run.verifyCommand, title: item.summary, spec: specFor(item),
-        model: config.model, maxIterations: config.maxIterations, maxCostUsd: config.maxCostUsd,
+        model: config.model, maxIterations: config.maxIterations, maxCostUsd: config.maxCostUsd, pipeline: item.pipeline,
       }));
     } catch (e) {
       const why = `Couldn't start: ${(e as Error).message}`;
@@ -207,7 +207,7 @@ export class Runs {
       step({ kind: "read", title: "Read the work item",
              detail: item.sources?.length ? `Also read: ${item.sources.join(", ")}` : "No comments or linked work items" });
       await say([
-      `Loop Runner started on ${run.repoUrl}.`,
+      `Loop Runner started on ${run.repoUrl}${item.pipeline ? ` with the ${item.pipeline} pipeline` : ""}.`,
       item.sources?.length ? `Read: ${item.sources.join(", ")}.` : "No comments or linked work items to read.",
       `Done means \`${run.verifyCommand}\` passes. Up to ${config.maxIterations} attempts.`,
       ]);
