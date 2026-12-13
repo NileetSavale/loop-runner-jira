@@ -23,8 +23,12 @@ function adf(lines: string[]) {
 const MAX_COMMENTS = 8;
 const MAX_LINKED = 5;
 const MAX_HISTORY_CHARS = 1500;
+// Jira's wiki markup for a pasted link ([label|url] or [url|url|smart-link]) back to the plain URL
+export const plain = (s: string | null | undefined) => (s ?? "").replace(/\[(?:[^|\]]*\|)?(https?:\/\/[^|\]]+)(?:\|smart-link)?\]/g, "$1");
+// A linked work item's own Repo:/Check: lines are about its fix, not this one
+const withoutTarget = (s: string) => s.replace(/^\s*(Repo|Check):.*$\n?/gim, "");
 const clip = (s: string | null | undefined, n: number) => {
-  const t = (s ?? "").trim();
+  const t = plain(s).trim();
   return t.length > n ? `${t.slice(0, n)}…` : t;
 };
 
@@ -63,7 +67,7 @@ export function contextFrom(issue: V2Issue, linked: V2Issue[], links: RemoteLink
     const relation = (link.outwardIssue ? link.type?.outward : link.type?.inward) ?? "relates to";
     const full = linked.find((l) => l.key === other.key) ?? other;
     parts.push(`### This work item ${relation} ${other.key} (${full.fields.status?.name ?? "unknown status"}): ${full.fields.summary ?? ""}`,
-      clip(full.fields.description, 800));
+      clip(withoutTarget(plain(full.fields.description)), 800));
     sources.push(`${other.key} (${relation})`);
   }
   const pages = links.filter((l) => l.object?.url && l.object?.title).slice(0, MAX_LINKED);
@@ -90,7 +94,8 @@ export async function getIssue(invocation: Invocation, issueKey: string): Promis
   if (!invocation.systemToken || !invocation.apiBaseUrl) return undefined;
   const get = async <T>(path: string): Promise<T | undefined> => {
     const res = await fetch(`${invocation.apiBaseUrl}${path}`, {
-      headers: { authorization: `Bearer ${invocation.systemToken}`, accept: "application/json" },
+      // Status names come in the app user's language unless asked for (a demo site answered in Chinese)
+      headers: { authorization: `Bearer ${invocation.systemToken}`, accept: "application/json", "accept-language": "en-US" },
     });
     return res.ok ? (res.json() as Promise<T>) : undefined;
   };
@@ -104,7 +109,7 @@ export async function getIssue(invocation: Invocation, issueKey: string): Promis
     get<RemoteLink[]>(`/rest/api/2/issue/${key}/remotelink`),
   ]);
   return {
-    key: issue.key, summary: issue.fields.summary ?? issue.key, description: issue.fields.description ?? "",
+    key: issue.key, summary: issue.fields.summary ?? issue.key, description: plain(issue.fields.description),
     ...contextFrom(issue, linked.filter((l): l is V2Issue => !!l), links ?? []),
   };
 }

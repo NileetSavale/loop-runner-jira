@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { Message } from "@a2a-js/sdk";
 import { workItemFrom } from "./executor.js";
 import { describe, specFor, target } from "./runs.js";
-import { contextFrom, lastRun } from "./jira.js";
+import { contextFrom, lastRun, plain } from "./jira.js";
 
 const msg = (parts: unknown[]) => ({ parts } as unknown as Message);
 
@@ -70,4 +70,14 @@ test("the last run is the app's comments from its latest start", () => {
   const comments = ["Loop Runner started on r.", "Gave up after 4 attempts.", "Loop Runner started on r.\nDone means x.", "The reviewer turned the fix down:\nedits the test"];
   assert.equal(lastRun(comments), "- Loop Runner started on r. Done means x.\n- The reviewer turned the fix down: edits the test");
   assert.equal(lastRun(["Unrelated app note"]), undefined);
+});
+
+test("smart links become plain URLs, and linked items' Repo/Check lines are dropped", () => {
+  assert.equal(plain("Repo: [https://github.com/o/r|https://github.com/o/r|smart-link] and [docs|https://x.io/d]"),
+    "Repo: https://github.com/o/r and https://x.io/d");
+  const issue = { key: "A-2", fields: { issuelinks: [{ type: { outward: "relates to" }, outwardIssue: { key: "A-3", fields: {} } }] } };
+  const linked = [{ key: "A-3", fields: { summary: "Other", status: { name: "Open" }, description: "Broken shipping\n\nRepo: https://github.com/o/r\nCheck: npm test" } }];
+  const { context } = contextFrom(issue, linked, []);
+  assert.match(context, /Broken shipping/);
+  assert.doesNotMatch(context, /Check: npm test|Repo:/);
 });
