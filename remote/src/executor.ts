@@ -1,9 +1,10 @@
 // Assigning a work item to the Rovo agent (or @mentioning it) starts a run. Jira gets the task back at once (a run
 // takes minutes, Jira waits 55 s), then polls GetTask; the run's progress goes to the task store for those polls.
 import { type Message, Role, type Task, TaskState } from "@a2a-js/sdk";
-import { AgentEvent, type AgentExecutor, type TaskStore } from "@a2a-js/sdk/server";
-import type { ForgeUser, Invocation } from "./fit.js";
+import { AgentEvent, type AgentExecutor } from "@a2a-js/sdk/server";
+import type { ForgeUser } from "./fit.js";
 import { getIssue } from "./jira.js";
+import type { FileTaskStore } from "./store.js";
 import { type Runs, stepsMarkdown, type WorkItem } from "./runs.js";
 
 function record(v: unknown): Record<string, unknown> {
@@ -49,15 +50,24 @@ const STATES = {
 };
 
 export class LoopRunnerExecutor implements AgentExecutor {
-  private tasks = new Map<string, { invocation: Invocation; issueKey: string }>();
-
-  constructor(private store: TaskStore, private runs: Runs) {}
+  // Each task follows its run (metadata.runKey); both are saved, so this keeps working after a restart
+  constructor(private store: FileTaskStore, private runs: Runs) {
+    runs.onChange((key, run) => {
+      for (const t of store.forRun(key)) {
+        if (t.status?.state !== TaskState.TASK_STATE_WORKING) continue;
+        // Jira's agent view shows the status message: the whole timeline so far, not just the latest line
+        const status = { state: STATES[run.status], message: message(t.id, t.contextId, stepsMarkdown(run.steps) || run.latest),
+                         timestamp: new Date().toISOString() };
+        store.save({ ...t, status }).catch((e) => console.warn(e));
+      }
+    });
+  }
 
   async execute(requestContext: Parameters<AgentExecutor["execute"]>[0], eventBus: Parameters<AgentExecutor["execute"]>[1]) {
     const { taskId, contextId, userMessage, context } = requestContext;
     const invocation = (context.user as ForgeUser).invocation;
-    const task = (state: TaskState, text: string): Task => ({
-      id: taskId, contextId, artifacts: [], history: [userMessage], metadata: {},
+    const task = (state: TaskState, text: string, runKey?: string): Task => ({
+      id: taskId, contextId, artifacts: [], history: [userMessage], metadata: runKey ? { runKey } : {},
       status: { state, message: message(taskId, contextId, text), timestamp: new Date().toISOString() },
     });
 
@@ -69,21 +79,17 @@ export class LoopRunnerExecutor implements AgentExecutor {
         "Assign me a work item: I fix the code it describes, and need its key to report back.")));
       return;
     }
-    const started = this.runs.start(invocation, item, (run) => {
-      // Jira's agent view shows the status message: the whole timeline so far, not just the latest line
-      this.store.save(task(STATES[run.status], stepsMarkdown(run.steps) || run.latest), context).catch((e) => console.warn(e));
-    });
+    const started = this.runs.start(invocation, item);
     if ("refused" in started) {
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_REJECTED, started.refused)));
       return;
     }
-    this.tasks.set(taskId, { invocation, issueKey: item.key });
-    eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING, started.run.latest)));
+    eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING, started.run.latest, started.key)));
   }
 
   async cancelTask(taskId: string, eventBus: Parameters<AgentExecutor["cancelTask"]>[1]) {
-    const t = this.tasks.get(taskId);
-    if (t) await this.runs.stop(t.invocation, t.issueKey);
+    const runKey = (await this.store.load(taskId))?.metadata?.runKey;
+    if (typeof runKey === "string") await this.runs.stopKey(runKey);
     eventBus.publish(AgentEvent.statusUpdate({
       taskId, contextId: "", metadata: {},
       status: { state: TaskState.TASK_STATE_CANCELED, message: undefined, timestamp: new Date().toISOString() },

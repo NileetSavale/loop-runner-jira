@@ -2,6 +2,7 @@
 // assigning the Rovo agent. Each run is followed here; what a person would want to know is posted on the work item as
 // a comment and kept for the panel to show.
 import type { Invocation } from "./fit.js";
+import { readJson, STATE_DIR, writeJson } from "./store.js";
 import { comment } from "./jira.js";
 import { getEvents, getSession, type LoopEvent, startSession, stopSession } from "./loop-runner.js";
 
@@ -28,8 +29,11 @@ export type Run = {
   steps: Step[];  // the same run as a timeline, for the panel and Jira's agent view
   sources: string[];  // the context it read, for the panel
   latest: string; prUrl?: string; startedAt: string;
+  // How far it has followed Loop Runner, so a restarted server picks up without repeating comments
+  progress?: { seen: number; attempts: number; model: string };
 };
-export type RunListener = (run: Run) => void;
+export type RunListener = (key: string, run: Run) => void;
+type Saved = { runs: [string, { run: Run; invocation: Invocation; item: WorkItem }][]; starts: [string, number[]][] };
 
 // A description may name its own repo and check, one per line: "Repo: https://github.com/o/r" and "Check: npm test"
 export function target(description: string) {
@@ -111,15 +115,39 @@ export function stepsMarkdown(steps: Step[]) {
 }
 
 export class Runs {
-  private runs = new Map<string, Run>();            // installation id + issue key -> its latest run
+  // installation id + issue key -> its latest run, with what's needed to keep following it after a restart
+  private runs = new Map<string, { run: Run; invocation: Invocation; item: WorkItem }>();
   private starts = new Map<string, number[]>();     // installation id -> start times in the last day
+  private listeners: RunListener[] = [];
 
-  private id(invocation: Invocation, issueKey: string) { return `${invocation.installationId}:${issueKey}`; }
+  // Loads what the last server left; runs it was still following are picked up again
+  constructor(private file: string | null = `${STATE_DIR}/runs.json`) {
+    if (!file) return;
+    const saved = readJson<Saved>(file, { runs: [], starts: [] });
+    this.runs = new Map(saved.runs);
+    this.starts = new Map(saved.starts);
+    for (const { run, invocation, item } of this.runs.values()) {
+      if (run.status !== "running") continue;
+      if (run.sessionId) void this.follow(invocation, item, run, true);
+      else run.status = "failed";  // stopped before Loop Runner had even started it
+    }
+  }
 
-  get(invocation: Invocation, issueKey: string) { return this.runs.get(this.id(invocation, issueKey)); }
+  // Called with every change to any run (Jira's agent tasks follow their run this way)
+  onChange(listener: RunListener) { this.listeners.push(listener); }
+
+  key(invocation: Invocation, issueKey: string) { return `${invocation.installationId}:${issueKey}`; }
+
+  get(invocation: Invocation, issueKey: string) { return this.runs.get(this.key(invocation, issueKey))?.run; }
+
+  private changed(run: Run) {
+    const key = [...this.runs].find(([, r]) => r.run === run)?.[0];
+    if (this.file) writeJson(this.file, { runs: [...this.runs], starts: [...this.starts] } satisfies Saved);
+    if (key) for (const l of this.listeners) l(key, run);
+  }
 
   // Starts a run, or says why not. The run itself goes on in the background.
-  start(invocation: Invocation, item: WorkItem, listener?: RunListener): { run: Run } | { refused: string } {
+  start(invocation: Invocation, item: WorkItem): { run: Run; key: string } | { refused: string } {
     const existing = this.get(invocation, item.key);
     if (existing?.status === "running") return { refused: `Already working on ${item.key}.` };
     const { repoUrl, verifyCommand } = target(item.description);
@@ -134,32 +162,37 @@ export class Runs {
       issueKey: item.key, repoUrl, verifyCommand, status: "running", lines: [], steps: [], sources: item.sources ?? [], startedAt: new Date().toISOString(),
       latest: `Working on ${item.key} in ${repoUrl}. Done means \`${verifyCommand}\` passes.`,
     };
-    this.runs.set(this.id(invocation, item.key), run);
-    void this.follow(invocation, item, run, listener ?? (() => {}));
-    return { run };
+    const key = this.key(invocation, item.key);
+    this.runs.set(key, { run, invocation, item });
+    this.changed(run);
+    void this.follow(invocation, item, run);
+    return { run, key };
   }
 
-  async stop(invocation: Invocation, issueKey: string) {
-    const run = this.get(invocation, issueKey);
+  async stop(invocation: Invocation, issueKey: string) { await this.stopKey(this.key(invocation, issueKey)); }
+
+  async stopKey(key: string) {
+    const run = this.runs.get(key)?.run;
     if (run?.sessionId && run.status === "running") await stopSession(run.sessionId).catch(() => {});
   }
 
-  private async follow(invocation: Invocation, item: WorkItem, run: Run, listener: RunListener) {
+  private async follow(invocation: Invocation, item: WorkItem, run: Run, resumed = false) {
     const say = async (lines: string[]) => {
       const kept = lines.filter(Boolean);
       run.lines.push(...kept);
       run.latest = kept.join(" ");
-      listener(run);
+      this.changed(run);
+      // After a restart the token Jira forwarded may have expired: the comment fails, the panel still shows it
       await comment(invocation, item.key, kept);
     };
-    const step = (st: Step) => { run.steps.push(st); listener(run); };
+    const step = (st: Step) => { run.steps.push(st); this.changed(run); };
     const end = async (status: RunStatus, lines: string[], outcome?: Step) => {
       run.status = status;
       if (outcome) run.steps.push(outcome);
       await say(lines);
     };
 
-    try {
+    if (!resumed) try {
       ({ id: run.sessionId } = await startSession({
         name: `${item.key}: ${item.summary}`.slice(0, 120), repoUrl: run.repoUrl, branch: config.branch,
         verifyCommand: run.verifyCommand, title: item.summary, spec: specFor(item),
@@ -169,33 +202,34 @@ export class Runs {
       const why = `Couldn't start: ${(e as Error).message}`;
       return end("failed", [why], { kind: "outcome", ok: false, title: "Couldn't start", detail: (e as Error).message });
     }
-    step({ kind: "read", title: "Read the work item",
-           detail: item.sources?.length ? `Also read: ${item.sources.join(", ")}` : "No comments or linked work items" });
-    await say([
+    if (!resumed) {
+      step({ kind: "read", title: "Read the work item",
+             detail: item.sources?.length ? `Also read: ${item.sources.join(", ")}` : "No comments or linked work items" });
+      await say([
       `Loop Runner started on ${run.repoUrl}.`,
       item.sources?.length ? `Read: ${item.sources.join(", ")}.` : "No comments or linked work items to read.",
       `Done means \`${run.verifyCommand}\` passes. Up to ${config.maxIterations} attempts.`,
-    ]);
+      ]);
+    }
 
-    let seen = 0;
-    let model = "";
-    let attempts = 0;  // finished iterations already on the timeline
+    // Where following left off: from the start, or where the last server stopped
+    const progress = (run.progress ??= { seen: 0, attempts: 0, model: "" });
     const checked = new Map<number, LoopEvent>();  // iteration -> its attempt_checked event
     const report = async () => {
-      const fresh = (await getEvents(run.sessionId!)).filter((e) => e.id > seen);
+      const fresh = (await getEvents(run.sessionId!)).filter((e) => e.id > progress.seen);
       // Attempts first: an attempt finishes before it's reviewed or handed over
       const iterations = (await getSession(run.sessionId!)).iterations.filter((i) => i.status !== "running");
       for (const e of fresh) if (e.kind === "attempt_checked") checked.set(Number(e.iteration), e);
       for (const e of fresh) {
-        if (e.kind === "cascade" && e.model && ["cheap", "fix"].includes(String(e.step)) && !e.reason) model ||= String(e.model);
+        if (e.kind === "cascade" && e.model && ["cheap", "fix"].includes(String(e.step)) && !e.reason) progress.model ||= String(e.model);
       }
-      for (const it of iterations.slice(attempts)) {
-        step(attemptStep(++attempts, model, it.status === "passed", checked.get(it.iteration_number), it.verify_output));
+      for (const it of iterations.slice(progress.attempts)) {
+        step(attemptStep(++progress.attempts, progress.model, it.status === "passed", checked.get(it.iteration_number), it.verify_output));
       }
       for (const e of fresh) {
-        seen = e.id;
+        progress.seen = e.id;
         if (e.kind === "pull_request" && e.url) run.prUrl = String(e.url);
-        if (e.kind === "cascade" && e.reason && e.model) model = String(e.model);  // later attempts are the new model's
+        if (e.kind === "cascade" && e.reason && e.model) progress.model = String(e.model);  // later attempts are the new model's
         const st = stepFor(e);
         if (st) step(st);
         const lines = describe(e);
@@ -207,7 +241,7 @@ export class Runs {
       await new Promise((r) => setTimeout(r, POLL_MS));
       try {
         await report();
-        const session = await getSession(run.sessionId);
+        const session = await getSession(run.sessionId!);
         if (session.status === "running") continue;
         // A passed session still has its review and pull request to come: read until nothing new arrives
         for (let quiet = 0; quiet < 2; ) {
@@ -215,7 +249,7 @@ export class Runs {
           quiet = (await report()) ? 0 : quiet + 1;
         }
         // A reviewer who turns the fix down sends the session back to work with the next model
-        const settled = await getSession(run.sessionId);
+        const settled = await getSession(run.sessionId!);
         if (settled.status === "running") continue;
         Object.assign(session, settled);
         const attempts = session.iterations.length;

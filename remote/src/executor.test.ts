@@ -96,3 +96,25 @@ test("the timeline: attempts, verdicts, handovers and pull requests as steps", (
   assert.equal(stepsMarkdown([{ kind: "pr", ok: true, title: "Opened a pull request", url: "https://g/p/1" }]),
     "✅ **Opened a pull request**\n   https://g/p/1");
 });
+
+test("runs and agent tasks come back after a restart", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { writeJson } = await import("./store.js");
+  const { FileTaskStore } = await import("./store.js");
+  const { Runs } = await import("./runs.js");
+  const dir = mkdtempSync(`${tmpdir()}/lr-`);
+  const invocation = { apiBaseUrl: "", installationId: "site-1", claims: {} };
+  const run = { issueKey: "A-1", repoUrl: "r", verifyCommand: "c", status: "passed", lines: ["Fixed"], steps: [], sources: [], latest: "Fixed", startedAt: "" };
+  const lost = { ...run, issueKey: "A-2", status: "running" };  // the server died before Loop Runner started it
+  writeJson(`${dir}/runs.json`, { runs: [["site-1:A-1", { run, invocation, item: { key: "A-1" } }], ["site-1:A-2", { run: lost, invocation, item: { key: "A-2" } }]], starts: [] });
+  const runs = new Runs(`${dir}/runs.json`);
+  assert.equal(runs.get(invocation as never, "A-1")?.latest, "Fixed");
+  assert.equal(runs.get(invocation as never, "A-2")?.status, "failed");
+
+  const tasks = new FileTaskStore(`${dir}/tasks.json`);
+  await tasks.save({ id: "t1", contextId: "c", metadata: { runKey: "site-1:A-1" } } as never);
+  const again = new FileTaskStore(`${dir}/tasks.json`);
+  assert.equal((await again.load("t1"))?.contextId, "c");
+  assert.equal(again.forRun("site-1:A-1").length, 1);
+});

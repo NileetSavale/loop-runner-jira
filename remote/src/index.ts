@@ -1,11 +1,12 @@
 import type { AgentCard } from "@a2a-js/sdk";
-import { DefaultRequestHandler, InMemoryTaskStore } from "@a2a-js/sdk/server";
+import { DefaultRequestHandler } from "@a2a-js/sdk/server";
 import { jsonRpcHandler } from "@a2a-js/sdk/server/express";
 import express, { type Request, type Response } from "express";
 import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { getIssue } from "./jira.js";
 import { Runs } from "./runs.js";
+import { FileTaskStore } from "./store.js";
 
 const appId = process.env.FORGE_APP_ID;
 if (!appId) throw new Error("Set FORGE_APP_ID (the id in forge/manifest.yml after app/)");
@@ -21,7 +22,7 @@ const card: AgentCard = {
 };
 
 const runs = new Runs();
-const store = new InMemoryTaskStore();
+const store = new FileTaskStore();
 const handler = new DefaultRequestHandler(card, store, new LoopRunnerExecutor(store, runs));
 const invocationOf = (req: Request) => (req as Request & { invocation: Invocation }).invocation;
 const fit = requireFit(appId);
