@@ -4,6 +4,7 @@ import { jsonRpcHandler } from "@a2a-js/sdk/server/express";
 import express, { type Request, type Response } from "express";
 import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
+import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { getIssue } from "./jira.js";
 import { Runs } from "./runs.js";
 import { FileTaskStore } from "./store.js";
@@ -36,8 +37,21 @@ app.get("/healthz", (_req, res) => { res.status(204).end(); });
 app.use("/a2a/json-rpc", fit, express.json(), jsonRpcHandler({ requestHandler: handler, userBuilder: forgeUser }));
 
 // The issue panel (forge/src/frontend): the run on this work item, start one, stop it
-app.post("/panel/status", fit, express.json(), (req: Request, res: Response) => {
-  res.json({ run: runs.get(invocationOf(req), String(req.body?.issueKey ?? "")) ?? null });
+app.post("/panel/status", fit, express.json(), async (req: Request, res: Response) => {
+  const invocation = invocationOf(req);
+  const issueKey = String(req.body?.issueKey ?? "");
+  const run = runs.get(invocation, issueKey) ?? null;
+  // With nothing run yet, say whether the work item names a repo, so the panel can offer the demo instead
+  const demo = run ? undefined : (await getIssue(invocation, issueKey).then((i) => i && !namesRepo(i.description)))
+    ? DEMO_BUGS.map(({ key, title }) => ({ key, title })) : undefined;
+  res.json({ run, demo });
+});
+app.post("/panel/demo", fit, express.json(), async (req: Request, res: Response) => {
+  const invocation = invocationOf(req);
+  const item = await getIssue(invocation, String(req.body?.issueKey ?? ""));
+  const demo = item && demoItem(item, String(req.body?.bug ?? ""));
+  if (!demo) return res.json({ refused: "Pick one of the demo bugs." });
+  res.json(runs.start(invocation, demo));
 });
 app.post("/panel/start", fit, express.json(), async (req: Request, res: Response) => {
   const invocation = invocationOf(req);

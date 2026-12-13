@@ -118,3 +118,14 @@ test("runs and agent tasks come back after a restart", async () => {
   assert.equal((await again.load("t1"))?.contextId, "c");
   assert.equal(again.forRun("site-1:A-1").length, 1);
 });
+
+test("a demo run is the chosen bug on the demo repo, keeping the work item's context", async () => {
+  const { demoItem, namesRepo } = await import("./demo.js");
+  const item = demoItem({ key: "J-1", summary: "Try it", description: "", context: "### Comments\n- Ana: hi", sources: ["1 comment"] }, "coupon");
+  assert.equal(item?.summary, "A 10% coupon makes the order free");
+  assert.deepEqual(target(item!.description), { repoUrl: "https://github.com/NileetSavale/looprunner-demo-shop", verifyCommand: "node --test test/coupon.test.js" });
+  assert.equal(item?.context, "### Comments\n- Ana: hi");
+  assert.equal(demoItem({ key: "J-1", summary: "", description: "" }, "nope"), undefined);
+  assert.equal(namesRepo("Fix it\nRepo: https://github.com/o/r"), true);
+  assert.equal(namesRepo("Fix it"), false);
+});

@@ -1,10 +1,10 @@
 // The Loop Runner panel on a work item: start a run, watch it, stop it. The run happens on the Loop Runner remote;
 // this only asks it what's going on (invokeRemote, signed by Forge).
 import React, { useCallback, useEffect, useState } from "react";
-import ForgeReconciler, { Button, Inline, Link, Lozenge, SectionMessage, Stack, Strong, Text, useProductContext } from "@forge/react";
+import ForgeReconciler, { Button, Inline, Link, Lozenge, SectionMessage, Select, Stack, Strong, Text, useProductContext } from "@forge/react";
 import { invokeRemote } from "@forge/bridge";
 
-const call = async (path, issueKey) => (await invokeRemote({ path, method: "POST", body: { issueKey } })).body ?? {};
+const call = async (path, issueKey, extra = {}) => (await invokeRemote({ path, method: "POST", body: { issueKey, ...extra } })).body ?? {};
 
 const LOOK = { running: "inprogress", passed: "success", failed: "removed", stopped: "default" };
 const WORD = { running: "Working", passed: "Fixed", failed: "Gave up", stopped: "Stopped" };
@@ -28,11 +28,16 @@ function StepRow({ step }) {
 function Panel() {
   const issueKey = useProductContext()?.extension?.issue?.key;
   const [run, setRun] = useState(undefined);
+  const [demo, setDemo] = useState(null);   // the demo bugs, offered when the work item names no repo
+  const [bug, setBug] = useState(null);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState("");
 
   const refresh = useCallback(async () => {
-    if (issueKey) setRun((await call("/panel/status", issueKey)).run ?? null);
+    if (!issueKey) return;
+    const answer = await call("/panel/status", issueKey);
+    setRun(answer.run ?? null);
+    setDemo(answer.demo ?? null);
   }, [issueKey]);
 
   useEffect(() => { refresh(); }, [refresh]);
@@ -42,10 +47,10 @@ function Panel() {
     return () => clearInterval(t);
   }, [run?.status, refresh]);
 
-  const start = async () => {
+  const start = async (path = "/panel/start", extra = {}) => {
     setBusy(true);
     setRefused("");
-    const answer = await call("/panel/start", issueKey);
+    const answer = await call(path, issueKey, extra);
     if (answer.refused) setRefused(answer.refused); else setRun(answer.run);
     setBusy(false);
   };
@@ -54,7 +59,14 @@ function Panel() {
   return (
     <Stack space="space.150">
       {refused && <SectionMessage appearance="warning"><Text>{refused}</Text></SectionMessage>}
-      {!run && <Text>Loop Runner fixes this work item in a loop of attempts until its check passes, and says why each attempt failed. Name the check with a line like "Check: npm test" in the description.</Text>}
+      {!run && !demo && <Text>Loop Runner fixes this work item in a loop of attempts until its check passes, and says why each attempt failed. Name the check with a line like "Check: npm test" in the description.</Text>}
+      {!run && demo && (
+        <Stack space="space.100">
+          <Text>This work item doesn't name a repo yet (a line like "Repo: https://github.com/owner/name"). To see Loop Runner work, try it on one of the real bugs in our demo shop repo:</Text>
+          <Select placeholder="Pick a bug" options={demo.map((b) => ({ label: b.title, value: b.key }))} onChange={(option) => setBug(option?.value ?? null)} />
+          <Inline><Button appearance="primary" isDisabled={!bug || busy} onClick={() => start("/panel/demo", { bug })}>Try it on the demo repo</Button></Inline>
+        </Stack>
+      )}
       {run && (
         <Stack space="space.100">
           <Inline space="space.100" alignBlock="center">
@@ -68,7 +80,7 @@ function Panel() {
       <Inline space="space.100">
         {run?.status === "running"
           ? <Button onClick={async () => { await call("/panel/stop", issueKey); refresh(); }}>Stop</Button>
-          : <Button appearance="primary" isDisabled={busy} onClick={start}>{run ? "Try again" : "Fix with Loop Runner"}</Button>}
+          : (run || !demo) && <Button appearance="primary" isDisabled={busy} onClick={() => start()}>{run ? "Try again" : "Fix with Loop Runner"}</Button>}
       </Inline>
     </Stack>
   );
