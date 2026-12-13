@@ -139,3 +139,20 @@ test("a reply to 'which repo?' picks a demo bug or names a repo", () => {
   assert.equal(parseReply("hello?"), null);
   assert.equal(textOf(msg([{ content: { $case: "text", value: "demo" } }, { content: { $case: "data", value: {} } }])), "demo");
 });
+
+test("a project's default repo and check fill in what the work item doesn't say", async () => {
+  const { Settings, withDefaults } = await import("./settings.js");
+  const settings = new Settings(null);
+  assert.deepEqual(settings.set("s", "SHOP", "https://github.com/o/r/", "", "me"), { error: "Give the check: a command that fails now and passes when the work is done, e.g. npm test" });
+  assert.ok("error" in settings.set("s", "SHOP", "https://gitlab.com/o/r", "npm test", "me"));
+  const saved = settings.set("s", "SHOP", "https://github.com/o/r.git", "npm test", "me");
+  assert.equal("saved" in saved && saved.saved?.repoUrl, "https://github.com/o/r");
+  const project = settings.get("s", "SHOP");
+  assert.deepEqual(target(withDefaults({ key: "SHOP-1", summary: "", description: "Fix it" }, project).description),
+    { repoUrl: "https://github.com/o/r", verifyCommand: "npm test" });
+  // the work item's own lines win
+  assert.deepEqual(target(withDefaults({ key: "SHOP-2", summary: "", description: "Check: node --test x.js" }, project).description),
+    { repoUrl: "https://github.com/o/r", verifyCommand: "node --test x.js" });
+  assert.equal(settings.get("other-site", "SHOP"), undefined);
+  assert.deepEqual(settings.set("s", "SHOP", "", "", "me"), { saved: null });
+});

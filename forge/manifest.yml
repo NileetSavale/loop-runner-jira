@@ -37,6 +37,13 @@ modules:
       render: native
       resolver:
         endpoint: panel-endpoint
+  jira:projectSettingsPage:
+    - key: loop-runner-settings
+      title: Loop Runner
+      resource: settings
+      render: native
+      resolver:
+        endpoint: settings-endpoint
   trigger:
     - key: issue-updated
       events:
@@ -48,6 +55,8 @@ modules:
       auth:
         appSystemToken:
           enabled: true
+    - key: settings-endpoint
+      remote: loop-runner-remote
     - key: trigger-endpoint
       remote: loop-runner-remote
       route:
@@ -78,3 +87,5 @@ resources:
     path: resources
   - key: panel
     path: src/frontend/index.jsx
+  - key: settings
+    path: src/frontend/settings.jsx

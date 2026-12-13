@@ -2,7 +2,7 @@
 // takes minutes, Jira waits 55 s), then polls GetTask; the run's progress goes to the task store for those polls.
 import { type Message, Role, type Task, TaskState } from "@a2a-js/sdk";
 import { AgentEvent, type AgentExecutor } from "@a2a-js/sdk/server";
-import type { ForgeUser } from "./fit.js";
+import type { ForgeUser, Invocation } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { getIssue } from "./jira.js";
 import type { FileTaskStore } from "./store.js";
@@ -57,7 +57,7 @@ export function parseReply(text: string): { kind: "demo"; bug: string } | { kind
 }
 
 const BUGS = DEMO_BUGS.map((b) => `- ${b.key}: ${b.title}`).join("\n");
-const ASK = "This work item doesn't say which repo to fix, so I haven't started.\n\n"
+const ASK = "This work item doesn't say which repo to fix, and its project has no default (Project settings > Loop Runner), so I haven't started.\n\n"
   + "Reply with the repo and the check that should pass, for example:\n"
   + "`Repo: https://github.com/owner/name`\n`Check: npm test`\n\n"
   + `Or reply **demo** and a bug name to try me on our demo shop:\n${BUGS}`;
@@ -77,7 +77,8 @@ const STATES = {
 
 export class LoopRunnerExecutor implements AgentExecutor {
   // Each task follows its run (metadata.runKey); both are saved, so this keeps working after a restart
-  constructor(private store: FileTaskStore, private runs: Runs) {
+  // resolve: fills in the work item's project defaults (repo, check)
+  constructor(private store: FileTaskStore, private runs: Runs, private resolve: (invocation: Invocation, item: WorkItem) => WorkItem) {
     runs.onChange((key, run) => {
       for (const t of store.forRun(key)) {
         if (t.status?.state !== TaskState.TASK_STATE_WORKING) continue;
@@ -103,7 +104,8 @@ export class LoopRunnerExecutor implements AgentExecutor {
     const key = typeof asked === "string" ? asked : workItemFrom(userMessage)?.key;
     const found = key ? await getIssue(invocation, key) : undefined;
     // The work item as Jira has it; what the message itself carried if it can't be read
-    let item: WorkItem | undefined = found ?? (key ? workItemFrom(userMessage) : undefined);
+    const raw = found ?? (key ? workItemFrom(userMessage) : undefined);
+    let item: WorkItem | undefined = raw && this.resolve(invocation, raw);
     if (!item) {
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_REJECTED,
         "Assign me a work item: I fix the code it describes, and need its key to report back.")));

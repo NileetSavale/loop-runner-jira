@@ -19,7 +19,7 @@ export const config = {
 
 // context: what people wrote about it (comments, linked work items, pages); history: Loop Runner's last run on it;
 // sources: where both came from
-export type WorkItem = { key: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
+export type WorkItem = { key: string; projectKey?: string; summary: string; description: string; context?: string; history?: string; sources?: string[] };
 export type RunStatus = "running" | "passed" | "failed" | "stopped";
 // One thing a person would want to see on the run's timeline. ok: true went well, false went badly, undefined neutral.
 export type Step = { kind: "read" | "attempt" | "review" | "handover" | "pr" | "outcome"; title: string; detail?: string; ok?: boolean; url?: string };

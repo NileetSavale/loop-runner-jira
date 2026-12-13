@@ -6,7 +6,8 @@ import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { comment, getIssue } from "./jira.js";
-import { Runs } from "./runs.js";
+import { Runs, type WorkItem } from "./runs.js";
+import { Settings, withDefaults } from "./settings.js";
 import { FileTaskStore } from "./store.js";
 
 const appId = process.env.FORGE_APP_ID;
@@ -23,8 +24,12 @@ const card: AgentCard = {
 };
 
 const runs = new Runs();
+const settings = new Settings();
+// A work item as runs see it: its project's default repo and check filled in where it names none
+const resolve = (invocation: Invocation, item: WorkItem) =>
+  withDefaults(item, item.projectKey ? settings.get(invocation.installationId, item.projectKey) : undefined);
 const store = new FileTaskStore();
-const handler = new DefaultRequestHandler(card, store, new LoopRunnerExecutor(store, runs));
+const handler = new DefaultRequestHandler(card, store, new LoopRunnerExecutor(store, runs, resolve));
 const invocationOf = (req: Request) => (req as Request & { invocation: Invocation }).invocation;
 const fit = requireFit(appId);
 
@@ -42,7 +47,7 @@ app.post("/panel/status", fit, express.json(), async (req: Request, res: Respons
   const issueKey = String(req.body?.issueKey ?? "");
   const run = runs.get(invocation, issueKey) ?? null;
   // With nothing run yet, say whether the work item names a repo, so the panel can offer the demo instead
-  const demo = run ? undefined : (await getIssue(invocation, issueKey).then((i) => i && !namesRepo(i.description)))
+  const demo = run ? undefined : (await getIssue(invocation, issueKey).then((i) => i && !namesRepo(resolve(invocation, i).description)))
     ? DEMO_BUGS.map(({ key, title }) => ({ key, title })) : undefined;
   res.json({ run, demo });
 });
@@ -57,11 +62,23 @@ app.post("/panel/start", fit, express.json(), async (req: Request, res: Response
   const invocation = invocationOf(req);
   const item = await getIssue(invocation, String(req.body?.issueKey ?? ""));
   if (!item) return res.json({ refused: "Couldn't read this work item." });
-  res.json(runs.start(invocation, item));
+  res.json(runs.start(invocation, resolve(invocation, item)));
 });
 app.post("/panel/stop", fit, express.json(), async (req: Request, res: Response) => {
   await runs.stop(invocationOf(req), String(req.body?.issueKey ?? ""));
   res.json({ ok: true });
+});
+
+// The project settings page (forge/src/settings): the project's default repo and check
+app.post("/project/settings", fit, express.json(), (req: Request, res: Response) => {
+  const invocation = invocationOf(req);
+  const projectKey = String(req.body?.projectKey ?? "");
+  if (!projectKey) return res.status(400).json({ error: "No project" });
+  if (req.body?.save) {
+    const by = String(invocation.claims.principal ?? invocation.claims.sub ?? "someone");
+    return res.json(settings.set(invocation.installationId, projectKey, String(req.body.repoUrl ?? ""), String(req.body.check ?? ""), by));
+  }
+  res.json({ saved: settings.get(invocation.installationId, projectKey) ?? null });
 });
 
 // Forge trigger on avi:jira:updated:issue: adding the loop-runner label starts a run
@@ -72,12 +89,13 @@ app.post("/events/issue-updated", fit, express.json(), async (req: Request, res:
     i.field === "labels" && (i.toString ?? "").split(" ").includes(LABEL) && !(i.fromString ?? "").split(" ").includes(LABEL));
   if (!added || !event.issue?.key) return;
   const invocation = invocationOf(req);
-  const item = await getIssue(invocation, event.issue.key);
-  if (!item) return;
+  const found = await getIssue(invocation, event.issue.key);
+  if (!found) return;
+  const item = resolve(invocation, found);
   if (!namesRepo(item.description))  // never guess a repo: say what's missing instead
     return comment(invocation, item.key, [
       `Loop Runner saw the ${LABEL} label but this work item doesn't say which repo to fix.`,
-      "Add a line like \"Repo: https://github.com/owner/name\" and one like \"Check: npm test\" to the description, then add the label again.",
+      "Set the project's repo in Project settings > Loop Runner, or add lines like \"Repo: https://github.com/owner/name\" and \"Check: npm test\" to the description, then add the label again.",
     ]);
   console.log(`Label added on ${item.key}:`, JSON.stringify(runs.start(invocation, item)).slice(0, 200));
 });

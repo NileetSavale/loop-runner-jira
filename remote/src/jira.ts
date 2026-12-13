@@ -35,7 +35,7 @@ const clip = (s: string | null | undefined, n: number) => {
 type V2Issue = {
   key: string;
   fields: {
-    summary?: string; description?: string | null; status?: { name?: string };
+    summary?: string; description?: string | null; status?: { name?: string }; project?: { key?: string };
     parent?: { key: string; fields?: { summary?: string } };
     comment?: { comments?: { body?: string; author?: { displayName?: string; accountType?: string } }[] };
     issuelinks?: { type?: { inward?: string; outward?: string }; inwardIssue?: V2Issue; outwardIssue?: V2Issue }[];
@@ -43,7 +43,7 @@ type V2Issue = {
 };
 type RemoteLink = { object?: { title?: string; url?: string } };
 
-export type WorkItemWithContext = { key: string; summary: string; description: string; context: string; history?: string; sources: string[] };
+export type WorkItemWithContext = { key: string; projectKey?: string; summary: string; description: string; context: string; history?: string; sources: string[] };
 
 // What the team already knows about the work item, as the fixer should read it, and a short list of where it came
 // from for people to see. Loop Runner's own comments are left out: they describe earlier runs, not the problem.
@@ -100,7 +100,7 @@ export async function getIssue(invocation: Invocation, issueKey: string): Promis
     return res.ok ? (res.json() as Promise<T>) : undefined;
   };
   const key = encodeURIComponent(issueKey);
-  const issue = await get<V2Issue>(`/rest/api/2/issue/${key}?fields=summary,description,status,parent,comment,issuelinks`);
+  const issue = await get<V2Issue>(`/rest/api/2/issue/${key}?fields=summary,description,status,parent,comment,issuelinks,project`);
   if (!issue) return undefined;
   const others = (issue.fields.issuelinks ?? []).slice(0, MAX_LINKED)
     .map((l) => (l.outwardIssue ?? l.inwardIssue)?.key).filter((k): k is string => !!k);
@@ -109,7 +109,7 @@ export async function getIssue(invocation: Invocation, issueKey: string): Promis
     get<RemoteLink[]>(`/rest/api/2/issue/${key}/remotelink`),
   ]);
   return {
-    key: issue.key, summary: issue.fields.summary ?? issue.key, description: plain(issue.fields.description),
+    key: issue.key, projectKey: issue.fields.project?.key, summary: issue.fields.summary ?? issue.key, description: plain(issue.fields.description),
     ...contextFrom(issue, linked.filter((l): l is V2Issue => !!l), links ?? []),
   };
 }
