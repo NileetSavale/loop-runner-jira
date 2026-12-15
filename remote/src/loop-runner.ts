@@ -60,3 +60,7 @@ export const getDiff = async (site: string, id: string) => {
 // A person's answer to the approve step the session waits on
 export const answerApproval = (site: string, id: string, step: string, accept: boolean, note: string) =>
   call(`/sessions/${id}/approval`, { method: "POST", body: JSON.stringify({ step, accept, note: note.slice(0, 2000) }) }, site);
+
+// A one-use link to the website, where whoever signs in and accepts gets this Jira site (the Connect button in Jira)
+export const requestLink = (site: string, siteUrl: string) =>
+  call<{ token: string }>("/integrations/jira/request", { method: "POST", body: JSON.stringify({ installation: site, site: siteUrl }) });

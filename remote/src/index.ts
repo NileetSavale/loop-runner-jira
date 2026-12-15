@@ -6,7 +6,7 @@ import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { comment, getIssue } from "./jira.js";
-import { claimLink, linkOf, listPipelines } from "./loop-runner.js";
+import { claimLink, linkOf, listPipelines, requestLink } from "./loop-runner.js";
 import { Runs, target, type WorkItem } from "./runs.js";
 import { Settings, withDefaults } from "./settings.js";
 import { FileTaskStore } from "./store.js";
@@ -105,6 +105,20 @@ app.post("/project/link", fit, express.json(), async (req: Request, res: Respons
   const siteUrl = String(context.siteUrl ?? context.baseUrl ?? invocation.apiBaseUrl);
   try {
     res.json(await claimLink(invocation.installationId, String(req.body?.code ?? ""), siteUrl));
+  } catch (e) {
+    res.json({ error: (e as Error).message });
+  }
+});
+
+// Settings page: Connect opens the Loop Runner website on a one-use link for this site
+const WEBSITE = (process.env.LOOP_RUNNER_WEBSITE ?? "https://loop-runner-beta.vercel.app").replace(/\/$/, "");
+app.post("/project/connect", fit, express.json(), async (req: Request, res: Response) => {
+  const invocation = invocationOf(req);
+  const context = (invocation.claims.context ?? {}) as Record<string, unknown>;
+  const siteUrl = String(context.siteUrl ?? context.baseUrl ?? invocation.apiBaseUrl);
+  try {
+    const { token } = await requestLink(invocation.installationId, siteUrl);
+    res.json({ url: `${WEBSITE}/connect/jira?token=${encodeURIComponent(token)}` });
   } catch (e) {
     res.json({ error: (e as Error).message });
   }

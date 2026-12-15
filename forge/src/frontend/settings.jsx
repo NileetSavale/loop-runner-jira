@@ -1,7 +1,7 @@
 // Project settings > Loop Runner: the project's default repo and check, so its work items need no Repo: line.
 import React, { useEffect, useState } from "react";
 import ForgeReconciler, { Button, Heading, HelperMessage, Inline, Label, SectionMessage, Select, Stack, Text, Textfield, useProductContext } from "@forge/react";
-import { invokeRemote } from "@forge/bridge";
+import { invokeRemote, router } from "@forge/bridge";
 
 const call = async (body, path = "/project/settings") => (await invokeRemote({ path, method: "POST", body })).body ?? {};
 
@@ -53,6 +53,17 @@ function Settings() {
     setBusy(false);
   };
 
+  // Opens the Loop Runner website on a one-use link: sign in there, accept, and this site is yours
+  const openWebsite = async () => {
+    setBusy(true);
+    const answer = await call({}, "/project/connect");
+    if (answer.url) {
+      await router.open(answer.url);
+      setMessage({ appearance: "info", text: "Finish connecting on the Loop Runner website, then reopen this page." });
+    } else setMessage({ appearance: "error", text: answer.error ?? "Couldn't make a connect link." });
+    setBusy(false);
+  };
+
   if (saved === undefined) return <Text>Loading…</Text>;
   // Loop Runner's pipelines, friendliest names for the ones it ships with; custom ones by their own name
   const LABELS = { "reviewed-cascade": "Reviewed cascade (default)", quick: "Quick", careful: "Careful", "with-approval": "With approval" };
@@ -87,7 +98,9 @@ function Settings() {
         <Heading size="small">Your Loop Runner account</Heading>
         {link.linked
           ? <Text>{`This Jira site is connected to ${link.user_label || "a Loop Runner account"}: runs use that account's API key and pipelines. To change it, connect again with a new code.`}</Text>
-          : <Text>Optional: connect this Jira site to your Loop Runner account to use your own pipelines and API key. Make a code on the Loop Runner website (Connect Jira) and paste it here.</Text>}
+          : <Text>Optional: connect this Jira site to your Loop Runner account to use your own pipelines, API key and GitHub repos.</Text>}
+        <Inline><Button appearance={link.linked ? "default" : "primary"} isDisabled={busy} onClick={openWebsite}>{link.linked ? "Connect a different account" : "Connect to Loop Runner"}</Button></Inline>
+        <Text>Or paste a code from the website's Connect Jira page:</Text>
         <Inline space="space.100">
           <Textfield value={code} placeholder="ABCD-2345" onChange={(e) => setCode(e.target.value)} />
           <Button isDisabled={busy || code.replace(/[^A-Za-z0-9]/g, "").length < 8} onClick={connect}>{link.linked ? "Connect again" : "Connect"}</Button>
