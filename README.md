@@ -29,6 +29,20 @@ why it moved on, is on the work item.
 - **A person approves** (with the *With approval* pipeline): approve or turn down the diff in the panel or the agent
   chat. A person's reason goes to the next attempt as an instruction to follow.
 - **Per-project settings** (*Project settings > Loop Runner*): the default repo, the check, and the pipeline.
+- **Connect to Loop Runner** (optional): a project admin presses Connect in the settings page and signs in on the
+  [Loop Runner website](https://looprunner.nileetsavale.com). The site's runs then use that account's model key,
+  pipelines and GitHub token, and show up on the website too.
+
+### Who can do what
+
+- **Project admins** change a project's repo, check and pipeline, and connect the site. The server checks this
+  itself: it accepts those requests only from the settings page (named in Jira's signed token), which Jira shows to
+  project admins alone, and only for that project.
+- **People who can edit a work item** approve or turn down its fix. The server asks Jira for each answer.
+- **Anyone who can see a work item** can start a run on it and watch it.
+
+A run waiting for approval survives a server restart: Loop Runner keeps what the run needs in its database and picks
+the wait back up.
 
 ### Pipelines
 
@@ -39,7 +53,9 @@ why it moved on, is on the work item.
 | Careful | The stronger model from the start, reviewed, one more try if turned down |
 | With approval | The reviewed cascade, then a person approves before the pull request |
 
-Pipelines are YAML files in Loop Runner (`backend/pipelines/`); a new one shows up in the settings page's list.
+The built-in pipelines are YAML files in Loop Runner (`backend/pipelines/`). On the website, a connected account
+builds its own step by step, and can share one with everyone on the same work email domain, to run as is or copy.
+They all show up in the settings page's list.
 
 ## How it works
 
@@ -91,7 +107,8 @@ flowchart LR
    check `node --test test/coupon.test.js`) and use *Start work*, the panel, or the `loop-runner` label on any of its
    work items.
 
-Pull requests go to the demo shop. Opening them on your own repos needs a GitHub connection, which is next.
+Pull requests go to the demo shop. For your own repos, connect the site to a Loop Runner account and add a GitHub
+token there.
 
 ## Run your own
 
@@ -107,7 +124,8 @@ REMOTE_BASE_URL=https://<same> forge deploy && forge install
 ```
 
 Settings (environment variables of the remote): `MAX_ATTEMPTS`, `MAX_COST_PER_RUN_USD`, `RUNS_PER_SITE_PER_DAY`,
-`STATE_DIR`, `DEMO_REPO_URL`, `LOOP_RUNNER_MODEL`.
+`STATE_DIR`, `DEMO_REPO_URL`, `LOOP_RUNNER_MODEL`, and for a hosted Loop Runner with logins,
+`LOOP_RUNNER_SERVICE_TOKEN` (the same value Loop Runner has) and `LOOP_RUNNER_WEBSITE` (where Connect sends people).
 
 ## Privacy
 
