@@ -5,7 +5,7 @@ import express, { type Request, type Response } from "express";
 import { LoopRunnerExecutor } from "./executor.js";
 import { forgeUser, type Invocation, requireFit, settingsPageOnly } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
-import { canEdit, comment, getIssue } from "./jira.js";
+import { comment, getIssue } from "./jira.js";
 import { claimLink, linkOf, listPipelines, requestLink } from "./loop-runner.js";
 import { Runs, target, type WorkItem } from "./runs.js";
 import { Settings, withDefaults } from "./settings.js";
@@ -48,8 +48,6 @@ app.post("/panel/status", fit, express.json(), async (req: Request, res: Respons
   const invocation = invocationOf(req);
   const issueKey = String(req.body?.issueKey ?? "");
   const run = runs.get(invocation, issueKey) ?? null;
-  if (process.env.PROBE_EDIT_CHECK) canEdit(invocation, issueKey, String(invocation.claims.principal ?? ""))
-    .then((ok) => console.log(`Probe: ${invocation.claims.principal} can edit ${issueKey}: ${ok}`));
   // With nothing run yet, say whether the work item names a repo, so the panel can offer the demo instead
   const item = run ? undefined : await getIssue(invocation, issueKey);
   const resolved = item && resolve(invocation, item);
