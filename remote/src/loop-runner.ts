@@ -35,7 +35,7 @@ export function startSession(site: string, input: {
       // On your own machine: a local copy of the repo and its check run without a container (LOCAL_CLONE=true)
       local_clone: process.env.LOCAL_CLONE === "true",
     }),
-  });
+  }, site);
 }
 
 export const getSession = (site: string, id: string) => call<Session>(`/sessions/${id}`, undefined, site);

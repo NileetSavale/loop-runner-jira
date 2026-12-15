@@ -48,3 +48,22 @@ export function requireFit(appId: string) {
 export async function forgeUser(req: Request): Promise<User> {
   return new ForgeUser((req as Request & { invocation: Invocation }).invocation);
 }
+
+// Only from the project settings page, which Jira shows to project admins alone: a token from the issue panel (any
+// user who can see a work item) can't change a project's repo or link the site to an account. The token is Atlassian's,
+// so a caller can't claim another module. When the token names the project, the request must be about that project.
+export function settingsPageOnly(req: Request, res: Response, next: NextFunction) {
+  const claims = (req as Request & { invocation: Invocation }).invocation.claims;
+  const module = ((claims.app ?? {}) as { module?: { type?: string } }).module;
+  if (module?.type !== "jira:projectSettingsPage") {
+    console.warn(`Refused ${req.path} from ${module?.type ?? "an unknown module"}`);
+    return res.status(403).json({ error: "Only a project admin, on the project's Loop Runner settings page, can do this." });
+  }
+  const context = (claims.context ?? {}) as { extension?: { project?: { key?: string } } };
+  const project = context.extension?.project?.key;
+  const asked = (req.body as { projectKey?: unknown } | undefined)?.projectKey;
+  if (project && asked !== undefined && String(asked) !== project) {
+    return res.status(403).json({ error: "That's a different project's settings." });
+  }
+  next();
+}

@@ -3,7 +3,7 @@ import { DefaultRequestHandler } from "@a2a-js/sdk/server";
 import { jsonRpcHandler } from "@a2a-js/sdk/server/express";
 import express, { type Request, type Response } from "express";
 import { LoopRunnerExecutor } from "./executor.js";
-import { forgeUser, type Invocation, requireFit } from "./fit.js";
+import { forgeUser, type Invocation, requireFit, settingsPageOnly } from "./fit.js";
 import { DEMO_BUGS, demoItem, namesRepo } from "./demo.js";
 import { comment, getIssue } from "./jira.js";
 import { claimLink, linkOf, listPipelines, requestLink } from "./loop-runner.js";
@@ -82,7 +82,7 @@ app.post("/panel/stop", fit, express.json(), async (req: Request, res: Response)
 });
 
 // The project settings page (forge/src/settings): the project's default repo and check
-app.post("/project/settings", fit, express.json(), async (req: Request, res: Response) => {
+app.post("/project/settings", fit, express.json(), settingsPageOnly, async (req: Request, res: Response) => {
   const invocation = invocationOf(req);
   const projectKey = String(req.body?.projectKey ?? "");
   if (!projectKey) return res.status(400).json({ error: "No project" });
@@ -100,7 +100,7 @@ app.post("/project/settings", fit, express.json(), async (req: Request, res: Res
 });
 
 // Settings page: link this Jira site to a Loop Runner account with the code its owner made on the website
-app.post("/project/link", fit, express.json(), async (req: Request, res: Response) => {
+app.post("/project/link", fit, express.json(), settingsPageOnly, async (req: Request, res: Response) => {
   const invocation = invocationOf(req);
   const context = (invocation.claims.context ?? {}) as Record<string, unknown>;
   const siteUrl = String(context.siteUrl ?? context.baseUrl ?? invocation.apiBaseUrl);
@@ -113,7 +113,7 @@ app.post("/project/link", fit, express.json(), async (req: Request, res: Respons
 
 // Settings page: Connect opens the Loop Runner website on a one-use link for this site
 const WEBSITE = (process.env.LOOP_RUNNER_WEBSITE ?? "https://loop-runner-beta.vercel.app").replace(/\/$/, "");
-app.post("/project/connect", fit, express.json(), async (req: Request, res: Response) => {
+app.post("/project/connect", fit, express.json(), settingsPageOnly, async (req: Request, res: Response) => {
   const invocation = invocationOf(req);
   const context = (invocation.claims.context ?? {}) as Record<string, unknown>;
   const siteUrl = String(context.siteUrl ?? context.baseUrl ?? invocation.apiBaseUrl);

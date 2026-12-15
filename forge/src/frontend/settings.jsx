@@ -97,7 +97,7 @@ function Settings() {
       <Stack space="space.100">
         <Heading size="small">Your Loop Runner account</Heading>
         {link.linked
-          ? <Text>{`This Jira site is connected to ${link.user_label || "a Loop Runner account"}: runs use that account's API key and pipelines. To change it, connect again with a new code.`}</Text>
+          ? <Text>{`This Jira site is connected to ${link.user_label || "a Loop Runner account"}: runs use that account's API key and pipelines. To change it, use Connect a different account.`}</Text>
           : <Text>Optional: connect this Jira site to your Loop Runner account to use your own pipelines, API key and GitHub repos.</Text>}
         <Inline><Button appearance={link.linked ? "default" : "primary"} isDisabled={busy} onClick={openWebsite}>{link.linked ? "Connect a different account" : "Connect to Loop Runner"}</Button></Inline>
         <Text>Or paste a code from the website's Connect Jira page:</Text>
