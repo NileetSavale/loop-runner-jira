@@ -151,7 +151,7 @@ export class Runs {
   onChange(listener: RunListener) { this.listeners.push(listener); }
 
   // Who may answer an approval: tests swap it for one that needs no Jira
-  mayEdit: (invocation: Invocation, issueKey: string, accountId: string) => Promise<boolean> = canEdit;
+  mayEdit: (invocation: Invocation, issueKey: string) => Promise<"yes" | "no" | "unknown"> = canEdit;
 
   key(invocation: Invocation, issueKey: string) { return `${invocation.installationId}:${issueKey}`; }
 
@@ -193,8 +193,10 @@ export class Runs {
     const entry = this.runs.get(key);
     const run = entry?.run;
     if (!entry || !run?.awaiting || !run.sessionId) return "Nothing is waiting for approval.";
-    if (!(await this.mayEdit(by, run.issueKey, String(by.claims.principal ?? ""))))
-      return "Only someone who can edit this work item can approve or turn down its fix.";
+    const allowed = await this.mayEdit(by, run.issueKey);
+    if (allowed === "no") return "Only someone who can edit this work item can approve or turn down its fix.";
+    if (allowed === "unknown")
+      return "Couldn't check that you can edit this work item. Approve in the Loop Runner panel; if it says this again, a Jira admin needs to update Loop Runner (Apps > Manage apps) to approve its latest permissions.";
     try {
       await answerApproval(entry.invocation.installationId, run.sessionId, run.awaiting.step, accept, note);
     } catch (e) {

@@ -190,9 +190,15 @@ test("only someone who can edit the work item may approve or turn down its fix",
   writeJson(`${dir}/runs.json`, { runs: [["site-1:A-1", { run, invocation: started, item: { key: "A-1" } }]], starts: [] });
   const runs = new Runs(`${dir}/runs.json`);
   const asked: string[] = [];
-  runs.mayEdit = async (_invocation, issueKey, accountId) => { asked.push(`${issueKey}:${accountId}`); return accountId === "editor"; };
+  runs.mayEdit = async (invocation, issueKey) => {
+    const who = String(invocation.claims.principal);
+    asked.push(`${issueKey}:${who}`);
+    return who === "editor" ? "yes" : who === "old-install" ? "unknown" : "no";
+  };
   const viewer = { ...started, claims: { principal: "viewer" } };
   assert.match(String(await runs.answer("site-1:A-1", true, "", viewer as never)), /Only someone who can edit/);
   assert.deepEqual(asked, ["A-1:viewer"]);  // the person answering, not the one who started the run
+  const oldInstall = { ...started, claims: { principal: "old-install" } };
+  assert.match(String(await runs.answer("site-1:A-1", true, "", oldInstall as never)), /update Loop Runner/);
   assert.equal(runs.get(started as never, "A-1")?.awaiting?.step, "approve");  // still waiting
 });

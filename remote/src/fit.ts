@@ -11,6 +11,7 @@ export type Invocation = {
   apiBaseUrl: string;      // the calling site's API, e.g. https://api.atlassian.com/ex/jira/<cloudId>
   installationId: string;  // one per site the app is installed on
   systemToken?: string;
+  userToken?: string;      // the person's own token, where the manifest asks for one (the panel): acts as them
   claims: jose.JWTPayload;
 };
 
@@ -31,10 +32,12 @@ export function requireFit(appId: string) {
       });
       const app = (payload.app ?? {}) as Record<string, unknown>;
       const system = req.headers["x-forge-oauth-system"];
+      const user = req.headers["x-forge-oauth-user"];
       (req as Request & { invocation: Invocation }).invocation = {
         apiBaseUrl: String(app.apiBaseUrl ?? ""),
         installationId: String(app.installationId ?? ""),
         systemToken: typeof system === "string" ? system : undefined,
+        userToken: typeof user === "string" ? user : undefined,
         claims: payload,
       };
       next();

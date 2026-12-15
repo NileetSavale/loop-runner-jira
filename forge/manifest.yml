@@ -59,6 +59,8 @@ modules:
       auth:
         appSystemToken:
           enabled: true
+        appUserToken:
+          enabled: true
     - key: settings-endpoint
       remote: loop-runner-remote
     - key: trigger-endpoint
@@ -86,6 +88,7 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:app-system-token
+    - read:app-user-token
 resources:
   - key: agent-resources
     path: resources

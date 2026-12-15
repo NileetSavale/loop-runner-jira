@@ -125,22 +125,17 @@ export async function comment(invocation: Invocation, issueKey: string, lines: s
 }
 
 // Whether this person can edit the work item: only they may approve or turn down its fix (seeing a work item isn't
-// enough). Asked as the app with Jira's bulk permission check, which an app's own token may run for any user. Answers
-// no when it can't tell.
-export async function canEdit(invocation: Invocation, issueKey: string, accountId: string): Promise<boolean> {
-  if (!invocation.systemToken || !invocation.apiBaseUrl || !accountId) return false;
-  const headers = { authorization: `Bearer ${invocation.systemToken}`, accept: "application/json", "content-type": "application/json" };
-  const issue = await fetch(`${invocation.apiBaseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=summary`, { headers });
-  if (!issue.ok) return false;
-  const id = Number(((await issue.json()) as { id?: string }).id);
-  const res = await fetch(`${invocation.apiBaseUrl}/rest/api/3/permissions/check`, {
-    method: "POST", headers,
-    body: JSON.stringify({ accountId, projectPermissions: [{ permissions: ["EDIT_ISSUES"], issues: [id] }] }),
+// enough). Asked as them, with their own token: Jira lets only admins ask about someone else. "unknown" when there's
+// no token (an install that hasn't approved the app's latest permissions) or Jira can't say.
+export async function canEdit(invocation: Invocation, issueKey: string): Promise<"yes" | "no" | "unknown"> {
+  if (!invocation.userToken || !invocation.apiBaseUrl) return "unknown";
+  const res = await fetch(`${invocation.apiBaseUrl}/rest/api/3/mypermissions?issueKey=${encodeURIComponent(issueKey)}&permissions=EDIT_ISSUES`, {
+    headers: { authorization: `Bearer ${invocation.userToken}`, accept: "application/json" },
   });
   if (!res.ok) {
     console.warn(`Permission check for ${issueKey} failed: ${res.status} ${await res.text().catch(() => "")}`);
-    return false;
+    return "unknown";
   }
-  const body = (await res.json()) as { projectPermissions?: { permission: string; issues?: number[] }[] };
-  return !!body.projectPermissions?.some((p) => p.permission === "EDIT_ISSUES" && p.issues?.includes(id));
+  const body = (await res.json()) as { permissions?: { EDIT_ISSUES?: { havePermission?: boolean } } };
+  return body.permissions?.EDIT_ISSUES?.havePermission ? "yes" : "no";
 }
