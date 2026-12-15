@@ -6,6 +6,7 @@ import { readJson, STATE_DIR, writeJson } from "./store.js";
 import { comment } from "./jira.js";
 import { answerApproval, getDiff, getEvents, getSession, type LoopEvent, startSession, stopSession } from "./loop-runner.js";
 
+const MISSING_POLLS = 12;  // two minutes: longer than Loop Runner takes to restart
 const POLL_MS = 10_000;
 export const config = {
   repoUrl: process.env.DEMO_REPO_URL ?? "",
@@ -210,7 +211,15 @@ export class Runs {
       this.changed(run);
     }
     const site = this.runs.get(key)?.invocation.installationId ?? "";
-    if (run?.sessionId && run.status === "running") await stopSession(site, run.sessionId).catch(() => {});
+    if (!run?.sessionId || run.status !== "running") return;
+    try {
+      await stopSession(site, run.sessionId);  // following the run then reads it stopped
+    } catch (e) {
+      // Loop Runner can't find or stop it (lost in a restart, or no longer this site's): stop it here all the same
+      run.status = "stopped";
+      run.steps.push({ kind: "outcome", title: "Stopped", detail: `Loop Runner couldn't stop it (${(e as Error).message}); stopped here.` });
+      this.changed(run);
+    }
   }
 
   private async follow(invocation: Invocation, item: WorkItem, run: Run, resumed = false) {
@@ -277,9 +286,13 @@ export class Runs {
       }
       return fresh.length;
     };
+    let missing = 0;  // polls in a row where Loop Runner has no such session
     for (;;) {
       await new Promise((r) => setTimeout(r, POLL_MS));
       if (run.status !== "running") return;  // stopped here (while waiting for approval)
+      if (missing >= MISSING_POLLS)
+        return end("failed", ["Lost track of this run: Loop Runner no longer has it. Try again."],
+                   { kind: "outcome", ok: false, title: "Lost track of the run", detail: "Loop Runner no longer has this session" });
       try {
         await report();
         if (run.awaiting) continue;  // waiting for a person: the session may read passed already, it isn't over
@@ -312,6 +325,7 @@ export class Runs {
         ], { kind: "outcome", ok: false, title: `Gave up after ${tries}`, detail: `Cost ${cost}` });
       } catch (e) {
         console.warn(`Following ${run.sessionId}:`, (e as Error).message);  // Loop Runner restarting: try again next poll
+        missing = /not found/i.test((e as Error).message) ? missing + 1 : 0;
       }
     }
   }
