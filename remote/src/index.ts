@@ -36,7 +36,8 @@ const fit = requireFit(appId);
 
 const app = express();
 app.use((req, res, next) => {
-  res.on("finish", () => console.log(new Date().toISOString(), req.method, req.path, res.statusCode));
+  const started = Date.now();
+  res.on("finish", () => console.log(new Date().toISOString(), req.method, req.path, res.statusCode, `${Date.now() - started}ms`));
   next();
 });
 app.get("/healthz", (_req, res) => { res.status(204).end(); });
