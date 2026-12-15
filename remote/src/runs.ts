@@ -3,7 +3,7 @@
 // a comment and kept for the panel to show.
 import type { Invocation } from "./fit.js";
 import { readJson, STATE_DIR, writeJson } from "./store.js";
-import { comment } from "./jira.js";
+import { comment, canEdit } from "./jira.js";
 import { answerApproval, getDiff, getEvents, getSession, type LoopEvent, startSession, stopSession } from "./loop-runner.js";
 
 const MISSING_POLLS = 12;  // two minutes: longer than Loop Runner takes to restart
@@ -150,6 +150,9 @@ export class Runs {
   // Called with every change to any run (Jira's agent tasks follow their run this way)
   onChange(listener: RunListener) { this.listeners.push(listener); }
 
+  // Who may answer an approval: tests swap it for one that needs no Jira
+  mayEdit: (invocation: Invocation, issueKey: string, accountId: string) => Promise<boolean> = canEdit;
+
   key(invocation: Invocation, issueKey: string) { return `${invocation.installationId}:${issueKey}`; }
 
   get(invocation: Invocation, issueKey: string) { return this.runs.get(this.key(invocation, issueKey))?.run; }
@@ -186,10 +189,12 @@ export class Runs {
   async stop(invocation: Invocation, issueKey: string) { await this.stopKey(this.key(invocation, issueKey)); }
 
   // A person's answer to the approval the run waits on; the run carries on (or stops) when Loop Runner reads it
-  async answer(key: string, accept: boolean, note: string): Promise<string | null> {
+  async answer(key: string, accept: boolean, note: string, by: Invocation): Promise<string | null> {
     const entry = this.runs.get(key);
     const run = entry?.run;
     if (!entry || !run?.awaiting || !run.sessionId) return "Nothing is waiting for approval.";
+    if (!(await this.mayEdit(by, run.issueKey, String(by.claims.principal ?? ""))))
+      return "Only someone who can edit this work item can approve or turn down its fix.";
     try {
       await answerApproval(entry.invocation.installationId, run.sessionId, run.awaiting.step, accept, note);
     } catch (e) {

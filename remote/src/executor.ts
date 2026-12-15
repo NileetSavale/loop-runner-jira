@@ -128,7 +128,7 @@ export class LoopRunnerExecutor implements AgentExecutor {
                                               { runKey, awaitingApproval: "1" })));
         return;
       }
-      const error = await this.runs.answer(runKey, answer.accept, answer.note);
+      const error = await this.runs.answer(runKey, answer.accept, answer.note, invocation);
       eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING,
         error ?? (answer.accept ? "Approved: opening the pull request." : `Turned down: ${answer.note || "no reason given"}. Trying again with that.`),
         { runKey })));

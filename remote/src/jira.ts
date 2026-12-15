@@ -123,3 +123,24 @@ export async function comment(invocation: Invocation, issueKey: string, lines: s
   });
   if (!res.ok) console.warn(`Comment on ${issueKey} failed: ${res.status} ${await res.text().catch(() => "")}`);
 }
+
+// Whether this person can edit the work item: only they may approve or turn down its fix (seeing a work item isn't
+// enough). Asked as the app with Jira's bulk permission check, which an app's own token may run for any user. Answers
+// no when it can't tell.
+export async function canEdit(invocation: Invocation, issueKey: string, accountId: string): Promise<boolean> {
+  if (!invocation.systemToken || !invocation.apiBaseUrl || !accountId) return false;
+  const headers = { authorization: `Bearer ${invocation.systemToken}`, accept: "application/json", "content-type": "application/json" };
+  const issue = await fetch(`${invocation.apiBaseUrl}/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=summary`, { headers });
+  if (!issue.ok) return false;
+  const id = Number(((await issue.json()) as { id?: string }).id);
+  const res = await fetch(`${invocation.apiBaseUrl}/rest/api/3/permissions/check`, {
+    method: "POST", headers,
+    body: JSON.stringify({ accountId, projectPermissions: [{ permissions: ["EDIT_ISSUES"], issues: [id] }] }),
+  });
+  if (!res.ok) {
+    console.warn(`Permission check for ${issueKey} failed: ${res.status} ${await res.text().catch(() => "")}`);
+    return false;
+  }
+  const body = (await res.json()) as { projectPermissions?: { permission: string; issues?: number[] }[] };
+  return !!body.projectPermissions?.some((p) => p.permission === "EDIT_ISSUES" && p.issues?.includes(id));
+}

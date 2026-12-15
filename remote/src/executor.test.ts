@@ -177,3 +177,22 @@ test("approval replies and the approval step on the timeline", () => {
   assert.deepEqual(stepFor({ id: 2, kind: "cascade", step: "approved", accept: false, why: "too broad" }),
     { kind: "approval", ok: false, title: "Turned down by a person", detail: "too broad" });
 });
+
+test("only someone who can edit the work item may approve or turn down its fix", async () => {
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { writeJson } = await import("./store.js");
+  const { Runs } = await import("./runs.js");
+  const dir = mkdtempSync(`${tmpdir()}/lr-`);
+  const started = { apiBaseUrl: "", installationId: "site-1", claims: { principal: "admin" } };
+  const run = { issueKey: "A-1", repoUrl: "r", verifyCommand: "c", status: "passed", lines: [], steps: [], sources: [], latest: "",
+                startedAt: "", sessionId: "s1", awaiting: { step: "approve", diff: "" } };
+  writeJson(`${dir}/runs.json`, { runs: [["site-1:A-1", { run, invocation: started, item: { key: "A-1" } }]], starts: [] });
+  const runs = new Runs(`${dir}/runs.json`);
+  const asked: string[] = [];
+  runs.mayEdit = async (_invocation, issueKey, accountId) => { asked.push(`${issueKey}:${accountId}`); return accountId === "editor"; };
+  const viewer = { ...started, claims: { principal: "viewer" } };
+  assert.match(String(await runs.answer("site-1:A-1", true, "", viewer as never)), /Only someone who can edit/);
+  assert.deepEqual(asked, ["A-1:viewer"]);  // the person answering, not the one who started the run
+  assert.equal(runs.get(started as never, "A-1")?.awaiting?.step, "approve");  // still waiting
+});
