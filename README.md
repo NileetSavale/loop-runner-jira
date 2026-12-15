@@ -26,8 +26,9 @@ why it moved on, is on the work item.
   failed, the reviewer's verdict and why, hand-overs to a stronger model, the approval, the pull request.
 - **Asks instead of guessing:** with no repo to work on, the agent asks in chat (*Needs input*), the panel offers the
   demo, and the label leaves a comment.
-- **A person approves** (with the *With approval* pipeline): approve or turn down the diff in the panel or the agent
-  chat. A person's reason goes to the next attempt as an instruction to follow.
+- **A person approves** (with the *With approval* pipeline): approve or turn down the diff in the panel. A person's
+  reason goes to the next attempt as an instruction to follow. The agent chat points people to the panel, where Loop
+  Runner can check they may edit the work item.
 - **Per-project settings** (*Project settings > Loop Runner*): the default repo, the check, and the pipeline.
 - **Connect to Loop Runner** (optional): a project admin presses Connect in the settings page and signs in on the
   [Loop Runner website](https://looprunner.nileetsavale.com). The site's runs then use that account's model key,
