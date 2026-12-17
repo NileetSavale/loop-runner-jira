@@ -73,8 +73,9 @@ export function parseApproval(text: string): { accept: boolean; note: string } |
 
 // What the agent asks while a fix waits for approval, with the fix to look at
 export function approvalAsk(diff: string) {
-  return "**The fix passed and the reviewer accepted it. Approve it to open the pull request?**\n"
-    + "Reply **approve**, or **reject** and why (Loop Runner tries again with your reason)."
+  return "**The fix passed and the reviewer accepted it. It's waiting for a person to approve it.**\n"
+    + "Approve or turn it down in the **Loop Runner panel** on the work item, where Loop Runner checks you can edit it. "
+    + "Turn it down with a reason and Loop Runner tries again with it."
     + (diff ? `\n\n\`\`\`diff\n${diff}\n\`\`\`` : "");
 }
 
@@ -121,17 +122,9 @@ export class LoopRunnerExecutor implements AgentExecutor {
 
     // A reply to "approve this fix?": pass it to the run that waits, which carries on
     if (earlier?.status?.state === TaskState.TASK_STATE_INPUT_REQUIRED && earlier.metadata?.awaitingApproval === "1") {
+      // Jira sends the agent no token of the person's, so it can't check they may edit the work item: the panel can
       const runKey = String(earlier.metadata.runKey ?? "");
-      const answer = parseApproval(textOf(userMessage));
-      if (!answer) {
-        eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, `I didn't catch that. ${approvalAsk("")}`,
-                                              { runKey, awaitingApproval: "1" })));
-        return;
-      }
-      const error = await this.runs.answer(runKey, answer.accept, answer.note, invocation);
-      eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING,
-        error ?? (answer.accept ? "Approved: opening the pull request." : `Turned down: ${answer.note || "no reason given"}. Trying again with that.`),
-        { runKey })));
+      eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, approvalAsk(""), { runKey, awaitingApproval: "1" })));
       return;
     }
     // A reply to "which repo?": the work item is the one asked about, the reply says what to run

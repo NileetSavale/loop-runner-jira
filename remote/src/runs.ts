@@ -62,7 +62,7 @@ const short = (s: string, n = 300) => (s.length > n ? `${s.slice(0, n)}…` : s)
 // What a person reads on the work item for each event; null for events that aren't worth a comment
 export function describe(e: LoopEvent): string[] | null {
   if (e.kind === "cascade" && e.step_kind === "approve" && e.waiting)
-    return ["The fix passed and is waiting for approval. Approve or turn it down in the Loop Runner panel or the agent chat."];
+    return ["The fix passed and is waiting for approval. Approve or turn it down in the Loop Runner panel."];
   if (e.kind === "cascade" && e.step === "approved")
     return e.accept ? ["Approved."] : ["Turned down:", short(String(e.why ?? "no reason given"), 600)];
   if (e.kind === "attempt_checked") {
