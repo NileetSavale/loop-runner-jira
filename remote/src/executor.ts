@@ -62,6 +62,7 @@ const ASK = "This work item doesn't say which repo to fix, and its project has n
   + "`Repo: https://github.com/owner/name`\n`Check: npm test`\n\n"
   + `Or reply **demo** and a bug name to try me on our demo shop:\n${BUGS}`;
 const ASK_AGAIN = `I didn't catch that. ${ASK}`;
+const ASK_DELAY_MS = 1500;
 
 // "approve" / "yes" / "lgtm", or "reject"/"no" with the reason after it
 export function parseApproval(text: string): { accept: boolean; note: string } | null {
@@ -154,8 +155,13 @@ export class LoopRunnerExecutor implements AgentExecutor {
       if (wants?.kind === "demo") item = demoItem(item, wants.bug);
     }
     if (item && !namesRepo(item.description)) {
-      // Never guess: fixing some other repo would ignore what the work item is about
-      eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_INPUT_REQUIRED, ASK, { awaitingRepo: item.key })));
+      // Never guess: fixing some other repo would ignore what the work item is about. Rovo fails a first reply that
+      // already needs input, so answer "working" and ask a moment later, as a run asks for approval
+      const metadata = { awaitingRepo: item.key };
+      eventBus.publish(AgentEvent.task(task(TaskState.TASK_STATE_WORKING, "Reading the work item…", metadata)));
+      setTimeout(() => {
+        this.store.save(task(TaskState.TASK_STATE_INPUT_REQUIRED, ASK, metadata)).catch((e) => console.warn(e));
+      }, ASK_DELAY_MS);
       return;
     }
     const started = this.runs.start(invocation, item!);
