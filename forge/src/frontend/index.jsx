@@ -1,8 +1,8 @@
 // The Loop Runner panel on a work item: start a run, watch it, stop it. The run happens on the Loop Runner remote;
 // this only asks it what's going on (invokeRemote, signed by Forge).
 import React, { useCallback, useEffect, useState } from "react";
-import ForgeReconciler, { Button, CodeBlock, Inline, Link, Lozenge, SectionMessage, Select, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
-import { invokeRemote } from "@forge/bridge";
+import ForgeReconciler, { Button, CodeBlock, Inline, Lozenge, SectionMessage, Select, Stack, Strong, Text, TextArea, useProductContext } from "@forge/react";
+import { invokeRemote, router } from "@forge/bridge";
 
 const call = async (path, issueKey, extra = {}) => (await invokeRemote({ path, method: "POST", body: { issueKey, ...extra } })).body ?? {};
 
@@ -18,7 +18,9 @@ function StepRow({ step }) {
     <Stack space="space.050">
       <Inline space="space.100" alignBlock="center">
         <Lozenge appearance={STEP_LOOK(step.ok)}>{STEP_WORD[step.kind] ?? step.kind}</Lozenge>
-        {step.url ? <Link href={step.url} openNewTab>{step.title}</Link> : <Text><Strong>{step.title}</Strong></Text>}
+        {/* An external page opens through the router: a plain Link to GitHub is blocked inside the panel */}
+        {step.url ? <Button appearance="link" spacing="none" onClick={() => router.open(step.url)}>{step.title}</Button>
+                  : <Text><Strong>{step.title}</Strong></Text>}
       </Inline>
       {step.detail && <Text>{step.detail}</Text>}
     </Stack>
